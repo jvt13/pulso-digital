@@ -10,6 +10,9 @@ divergência.
 | Script | Finalidade | Altera o host? |
 | --- | --- | --- |
 | `00-audit-vps.sh` | Inventário não destrutivo de SO, recursos, portas, PM2, Nginx, runtimes, certificados e firewall | não |
+| `01-audit-production-security.sh` | Diagnóstico de segurança, permissões, credenciais, systemd, TLS e estado operacional sem exibir segredos | não |
+| `02-monitor-production.sh` | Monitoramento leve de recursos, banco, snapshots, backup e certificado | não |
+| `03-plan-administrative-install.sh` | Simula APT e inventaria needrestart, PM2, portas e serviços afetados | não |
 | `10-prepare-host.sh` | Cria usuário, grupo e diretórios dedicados | sim |
 | `20-install-node.sh` | Instala Node.js 24.22.3 isolado e verifica SHA-256 | sim |
 | `30-install-dependencies.sh` | Executa `npm ci`, valida o módulo SQLite e não altera Node global | somente no release |
@@ -24,9 +27,11 @@ divergência.
 | `91-issue-certificate.sh` | Emite ou valida certificado via HTTP-01 em webroot | certificado |
 | `92-enable-nginx-tls.sh` | Ativa vhost TLS após `nginx -t` | sim |
 | `93-install-renewal-hook.sh` | Instala hook de deploy e testa renovação simulada | hook Certbot |
+| `94-reconcile-production.sh` | Reconcilia systemd/Nginx/hook com dry-run, backup e rollback | sim, exige `--confirm` |
 | `95-homologate-vps.sh` | Homologação somente leitura | não |
 | `96-switch-release.sh` | Troca release e público preservando banco | sim, exige `--confirm` |
 | `97-rollback-release.sh` | Retorna código/público a release anterior | sim, exige `--confirm` |
+| `98-operational-backup.sh` | Cria, verifica, lista e restaura backup operacional cifrado em diretório isolado | backup/restauração isolada |
 | `99-verify-service-write.sh` | Valida escrita Unix com o usuário de serviço | temporária |
 
 ## Garantias

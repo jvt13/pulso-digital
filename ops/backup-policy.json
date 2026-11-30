@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Política inicial não destrutiva para backups operacionais externos e locais.",
+  "operational": {
+    "daily": 7,
+    "weekly": 4,
+    "monthly": 6
+  },
+  "warnings": {
+    "maxBackupAgeHours": 36,
+    "minimumFreeBytes": 2147483648,
+    "sameHostIsNotDisasterRecovery": true
+  }
+}

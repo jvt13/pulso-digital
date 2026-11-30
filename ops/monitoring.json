@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "thresholds": {
+    "diskCriticalFreeBytes": 1073741824,
+    "diskWarningFreeBytes": 5368709120,
+    "memoryWarningAvailableBytes": 268435456,
+    "databaseWarningBytes": 268435456,
+    "snapshotWarningBytes": 1073741824,
+    "backupMaxAgeHours": 36,
+    "certificateWarningDays": 30,
+    "certificateCriticalDays": 14
+  },
+  "estimateNotes": [
+    "MemoryMax=512M e CPUWeight=50 são limites iniciais a homologar.",
+    "Os limites de disco, banco, snapshots, backup e certificado são valores operacionais conservadores."
+  ]
+}

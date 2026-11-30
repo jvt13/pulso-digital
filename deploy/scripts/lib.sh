@@ -95,15 +95,35 @@ require_env_file() {
   [[ -f ${ENV_FILE} ]] || die "arquivo protegido ausente: ${ENV_FILE}."
   [[ $(stat -c '%a' "${ENV_FILE}") =~ ^(400|440|600|640)$ ]] ||
     die "${ENV_FILE} possui permissão excessiva."
+  local owner group mode
+  read -r owner group mode <<<"$(stat -c '%U %G %a' "${ENV_FILE}")"
+  if [[ ${TEST_MODE} != "1" ]]; then
+    [[ ${owner} == "root" && ${group} == "${SERVICE_GROUP}" ]] ||
+      die "${ENV_FILE} deve pertencer a root:${SERVICE_GROUP}."
+  fi
+  [[ ${mode} =~ ^(400|440|600|640)$ ]] ||
+    die "${ENV_FILE} possui permissão excessiva."
+}
+
+env_value() {
+  local name=$1 count
+  count=$(grep -Ec "^[[:space:]]*${name}[[:space:]]*=" "${ENV_FILE}")
+  [[ ${count} -le 1 ]] || die "${name} aparece mais de uma vez em ${ENV_FILE}."
+  sed -n "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*//p" "${ENV_FILE}" |
+    tail -n 1 |
+    sed -e 's/^["'\'']//' -e 's/["'\'']$//'
 }
 
 load_env_values() {
   require_env_file
-  set -a
-  # shellcheck disable=SC1090
-  . "${ENV_FILE}"
-  set +a
-  [[ -n ${PULSO_STORAGE_KEY:-} ]] || die "PULSO_STORAGE_KEY ausente."
+  local key_count
+  key_count=$(grep -Ec '^[[:space:]]*PULSO_STORAGE_KEY[[:space:]]*=' "${ENV_FILE}" || true)
+  [[ ${key_count} -eq 1 ]] || die "PULSO_STORAGE_KEY deve aparecer exatamente uma vez."
+  grep -Eq '^[[:space:]]*PULSO_STORAGE_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' "${ENV_FILE}" ||
+    die "PULSO_STORAGE_KEY ausente."
+  PULSO_DATA_ROOT=$(env_value PULSO_DATA_ROOT)
+  PULSO_PYTHON_BIN=$(env_value PULSO_PYTHON_BIN)
+  export PULSO_DATA_ROOT PULSO_PYTHON_BIN
 }
 
 load_env() {
@@ -144,6 +164,21 @@ run_as_service() {
   fi
 }
 
+run_with_service_env() {
+  require_env_file
+  local env_bin shell_bin
+  env_bin=$(command -v env)
+  shell_bin=/bin/sh
+  if [[ ${TEST_MODE} == "1" ]]; then
+    "${env_bin}" -i HOME="${STATE_ROOT}" PATH=/usr/bin:/bin PULSO_ENV_FILE="${ENV_FILE}" \
+      "${shell_bin}" -c 'set -a; . "${PULSO_ENV_FILE}"; exec "$@"' sh "$@"
+  else
+    runuser -u "${SERVICE_USER}" -- "${env_bin}" -i \
+      HOME="${STATE_ROOT}" PATH=/usr/bin:/bin PULSO_ENV_FILE="${ENV_FILE}" \
+      "${shell_bin}" -c 'set -a; . "${PULSO_ENV_FILE}"; exec "$@"' sh "$@"
+  fi
+}
+
 run_npm() {
   PATH="${NODE_ROOT}/bin:${PATH}" \
     npm_config_update_notifier=false \
@@ -155,21 +190,14 @@ run_npm() {
 run_storage() {
   local release=$1
   shift
-  run_as_service env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${PULSO_DATA_ROOT}" \
-    PULSO_PYTHON_BIN="${PULSO_PYTHON_BIN}" \
-    "${NODE_BIN}" "${release}/src/storage/cli.mjs" "$@"
+  run_with_service_env "${NODE_BIN}" "${release}/src/storage/cli.mjs" "$@"
 }
 
 verify_safe_state() {
   local release
   release=$(current_release)
   load_env
-  run_as_service env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${PULSO_DATA_ROOT}" \
-    "${NODE_BIN}" "${release}/tools/verify-safe-state.mjs" "${release}"
+  run_with_service_env "${NODE_BIN}" "${release}/tools/verify-safe-state.mjs" "${release}"
 }
 
 publish_public() {
@@ -241,6 +269,26 @@ prepare_release_permissions() {
   chgrp -R "${SERVICE_GROUP}" "${release}/content" "${release}/public"
   find "${release}/content" "${release}/public" -type d -exec chmod 2770 {} +
   log "diretórios editoriais mutáveis preparados para ${SERVICE_USER}"
+}
+
+verify_release_code_trusted() {
+  local release=$1 relative owner mode
+  assert_under "${release}" "${RELEASES_ROOT}"
+  for relative in package.json package-lock.json storage/config.json; do
+    [[ -f "${release}/${relative}" && ! -L "${release}/${relative}" ]] ||
+      die "arquivo de release ausente ou inseguro: ${relative}."
+    read -r owner mode <<<"$(stat -c '%U %a' "${release}/${relative}")"
+    if [[ ${TEST_MODE} != "1" && ${owner} != "root" ]]; then
+      die "${relative} deve pertencer a root."
+    fi
+    [[ ${mode} =~ ^(4|6)[0-4][0-4]$ ]] ||
+      die "${relative} não pode ser gravável pelo grupo ou por outros."
+  done
+  if find "${release}/deploy" "${release}/src" "${release}/tools" -xdev \
+    \( -type l -o -group "${SERVICE_GROUP}" -perm -0020 \) -print -quit 2>/dev/null |
+    grep -q .; then
+    die "código administrativo contém link ou escrita do usuário de serviço."
+  fi
 }
 
 activate_staged_storage() {

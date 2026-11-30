@@ -141,6 +141,7 @@ cp -a "${current}/public/." "${target}/public/"
   run_npm run verify:production
 )
 prepare_release_permissions "${target}"
+verify_release_code_trusted "${target}"
 
 cat <<SUMMARY
 
@@ -192,9 +193,7 @@ publish_public "${target}"
 
 if ! (
   run_storage "${target}" verify
-  run_as_service env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${PULSO_DATA_ROOT}" \
+  run_with_service_env \
     "${NODE_BIN}" "${target}/tools/verify-safe-state.mjs" "${target}"
   "${target}/deploy/scripts/95-homologate-vps.sh" pulsobit.tech "${baseline_file}"
 ); then

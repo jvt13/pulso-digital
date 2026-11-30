@@ -26,13 +26,9 @@ if [[ -f "${STATE_ROOT}/storage/data/operational.sqlcipher" || -f "${STATE_ROOT}
   [[ -d "${STATE_ROOT}/storage/data/snapshots/${snapshot_id}" ]] ||
     die "checkpoint ${snapshot_id} não está no estado ativo."
   run_storage "${root}" verify
-  runuser -u "${SERVICE_USER}" -- env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${STATE_ROOT}" \
+  run_with_service_env env PULSO_DATA_ROOT="${STATE_ROOT}" \
     "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${root}" "${root}/deploy/pd0072-expected-counts.json"
-  runuser -u "${SERVICE_USER}" -- env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${STATE_ROOT}" \
+  run_with_service_env env PULSO_DATA_ROOT="${STATE_ROOT}" \
     "${NODE_BIN}" "${root}/tools/verify-safe-state.mjs" "${root}"
   exit 0
 fi
@@ -60,25 +56,17 @@ chmod 0700 "${activation}/storage/data"
 chmod 0600 "${activation}/storage/data/operational.sqlcipher" \
   "${activation}/storage/data/operational.json"
 
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${activation}" \
+run_with_service_env env PULSO_DATA_ROOT="${activation}" \
   "${NODE_BIN}" "${root}/src/storage/cli.mjs" verify
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${activation}" \
+run_with_service_env env PULSO_DATA_ROOT="${activation}" \
   "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${root}" "${root}/deploy/pd0072-expected-counts.json"
 
 active_data="${STATE_ROOT}/storage/data"
 activate_staged_storage "${active_data}" "${activation}" "${snapshot_id}"
 
 run_storage "${root}" verify
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${STATE_ROOT}" \
+run_with_service_env env PULSO_DATA_ROOT="${STATE_ROOT}" \
   "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${root}" "${root}/deploy/pd0072-expected-counts.json"
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${STATE_ROOT}" \
+run_with_service_env env PULSO_DATA_ROOT="${STATE_ROOT}" \
   "${NODE_BIN}" "${root}/tools/verify-safe-state.mjs" "${root}"
 log "backend operacional importado e validado; import original preservado em ${import_root}"

@@ -18,9 +18,7 @@ root=$(repo_root)
   die "Pillow 13.0.0 não está disponível."
 
 run_storage "${root}" verify
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${PULSO_DATA_ROOT}" \
+run_with_service_env \
   "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${root}" "${root}/deploy/pd0072-expected-counts.json"
 verify_safe_state
 log "runtime, SQLCipher, contagens e estado seguro validados"

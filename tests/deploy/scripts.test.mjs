@@ -11,6 +11,9 @@ const scriptsDir = path.join(root, 'deploy/scripts');
 const expectedScripts = [
   'lib.sh',
   '00-audit-vps.sh',
+  '01-audit-production-security.sh',
+  '02-monitor-production.sh',
+  '03-plan-administrative-install.sh',
   '10-prepare-host.sh',
   '15-link-initial-release.sh',
   '20-install-node.sh',
@@ -26,9 +29,11 @@ const expectedScripts = [
   '91-issue-certificate.sh',
   '92-enable-nginx-tls.sh',
   '93-install-renewal-hook.sh',
+  '94-reconcile-production.sh',
   '95-homologate-vps.sh',
   '96-switch-release.sh',
   '97-rollback-release.sh',
+  '98-operational-backup.sh',
   '99-verify-service-write.sh',
 ];
 
@@ -96,7 +101,7 @@ test('Nginx é exclusivo do PulsoBit e não cria servidor default', () => {
 
 test('scripts mantêm automação, IA, indexação e publicidade desativadas', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageJson.version, '1.6.0');
+  assert.equal(packageJson.version, '1.6.1');
   const site = JSON.parse(fs.readFileSync(path.join(root, 'site/environments.json'), 'utf8'));
   assert.equal(site.environments.production.indexing, false);
   assert.equal(site.environments.production.adsense, false);
@@ -154,6 +159,50 @@ test('ativação inicial aceita árvore estrutural vazia e recusa arquivos exist
   const result = spawnSync(command, args, {encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /IMPORT_ACTIVATION_SIMULATION_OK/);
+});
+
+test('reconciliação real em raiz isolada aplica e restaura configurações', () => {
+  const script = path.join(root, 'tests/deploy/reconciliation-simulation.sh');
+  const command = process.platform === 'win32' ? 'wsl.exe' : 'bash';
+  const args = process.platform === 'win32'
+    ? ['/bin/bash', `/mnt/${script[0].toLowerCase()}${script.slice(2).replaceAll('\\', '/')}`]
+    : [script];
+  const result = spawnSync(command, args, {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /RECONCILIATION_SIMULATION_OK/);
+});
+
+test('diagnóstico de segurança em raiz isolada não expõe valores secretos', () => {
+  const script = path.join(root, 'tests/deploy/security-audit-simulation.sh');
+  const command = process.platform === 'win32' ? 'wsl.exe' : 'bash';
+  const args = process.platform === 'win32'
+    ? ['/bin/bash', `/mnt/${script[0].toLowerCase()}${script.slice(2).replaceAll('\\', '/')}`]
+    : [script];
+  const result = spawnSync(command, args, {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /SECURITY_AUDIT_SIMULATION_OK/);
+});
+
+test('hook de renovação bloqueia falha de reload e ignora outra linhagem', () => {
+  const script = path.join(root, 'tests/deploy/renewal-hook-simulation.sh');
+  const command = process.platform === 'win32' ? 'wsl.exe' : 'bash';
+  const args = process.platform === 'win32'
+    ? ['/bin/bash', `/mnt/${script[0].toLowerCase()}${script.slice(2).replaceAll('\\', '/')}`]
+    : [script];
+  const result = spawnSync(command, args, {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /RENEWAL_HOOK_SIMULATION_OK/);
+});
+
+test('unidade systemd passa no parser real em rootfs isolado', () => {
+  const script = path.join(root, 'tests/deploy/systemd-simulation.sh');
+  const command = process.platform === 'win32' ? 'wsl.exe' : 'bash';
+  const args = process.platform === 'win32'
+    ? ['/bin/bash', `/mnt/${script[0].toLowerCase()}${script.slice(2).replaceAll('\\', '/')}`]
+    : [script];
+  const result = spawnSync(command, args, {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /SYSTEMD_SIMULATION_(?:OK|SKIPPED)/);
 });
 
 test('ativação do import aceita somente diretórios estruturais vazios', () => {
@@ -231,6 +280,11 @@ test('Systemd usa limites na seção Unit e declara escrita Unix necessária', (
   assert.doesNotMatch(service, /StartLimitIntervalSec|StartLimitBurst/);
   assert.match(service, /ReadWritePaths=\/opt\/pulso-digital\/current\/content/);
   assert.match(service, /ReadWritePaths=\/opt\/pulso-digital\/current\/public/);
+  assert.match(service, /MemoryMax=512M/);
+  assert.match(service, /CPUWeight=50/);
+  assert.match(service, /MemorySwapMax=0/);
+  assert.match(service, /TasksMax=64/);
+  assert.match(service, /Nice=10/);
 });
 
 test('Nginx bloqueia privados antes de cache e HTTPS usa hook verificado', () => {
@@ -241,6 +295,9 @@ test('Nginx bloqueia privados antes de cache e HTTPS usa hook verificado', () =>
   assert.ok(hidden > 0 && hidden < assets);
   assert.ok(privateFiles > 0 && privateFiles < assets);
   assert.match(nginx, /location (?:\^~ )?\/\.well-known\/acme-challenge\//);
+  assert.match(nginx, /server_tokens off/);
+  assert.match(nginx, /max-age=3600, must-revalidate/);
+  assert.doesNotMatch(nginx, /max-age=604800/);
   const certbot = fs.readFileSync(path.join(scriptsDir, '91-issue-certificate.sh'), 'utf8');
   assert.match(certbot, /--webroot/);
   assert.doesNotMatch(certbot, /--dns-cloudflare/);
@@ -248,6 +305,67 @@ test('Nginx bloqueia privados antes de cache e HTTPS usa hook verificado', () =>
   assert.match(hook, /nginx -t/);
   assert.match(hook, /systemctl reload nginx/);
   assert.match(hook, /RENEWED_LINEAGE/);
+  assert.match(hook, /nginx reload failed/);
+});
+
+test('credenciais não aparecem em argumentos de runuser/env e ambiente é lido de forma protegida', () => {
+  for (const name of expectedScripts) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    assert.doesNotMatch(text, /PULSO_STORAGE_KEY="\$\{PULSO_STORAGE_KEY\}"[^\n]*\n?/, name);
+    assert.doesNotMatch(text, /runuser[^\n]*-- env\s+\\?\s*\n?\s*PULSO_STORAGE_KEY=/, name);
+  }
+  const lib = fs.readFileSync(path.join(scriptsDir, 'lib.sh'), 'utf8');
+  assert.match(lib, /run_with_service_env\(\)/);
+  assert.match(lib, /PULSO_ENV_FILE/);
+  assert.match(lib, /owner.*root.*group.*SERVICE_GROUP/s);
+  assert.match(lib, /env_bin.*-i HOME=/s);
+  const audit = fs.readFileSync(path.join(scriptsDir, '01-audit-production-security.sh'), 'utf8');
+  assert.match(audit, /<redacted>/);
+  assert.doesNotMatch(audit, /cat\s+"\$\{ENV_FILE\}"/);
+});
+
+test('reconciliação exige confirmação, preserva backups e não altera firewall ou SSH', () => {
+  const script = fs.readFileSync(path.join(scriptsDir, '94-reconcile-production.sh'), 'utf8');
+  assert.match(script, /Digite RECONCILIAR/);
+  assert.match(script, /rollback_all/);
+  assert.match(script, /nginx -t/);
+  assert.match(script, /systemd-analyze verify/);
+  assert.match(script, /Firewall, SSH e serviços compartilhados: fora do escopo/);
+  assert.match(script, /verify_release_code_trusted/);
+  assert.doesNotMatch(script, /\bufw\s+enable/);
+  assert.doesNotMatch(script, /systemctl\s+restart/);
+});
+
+test('código privilegiado recusa links e escrita do usuário de serviço', () => {
+  const lib = fs.readFileSync(path.join(scriptsDir, 'lib.sh'), 'utf8');
+  assert.match(lib, /verify_release_code_trusted\(\)/);
+  assert.match(lib, /deploy.*src.*tools/s);
+  assert.match(lib, /-type l -o -group/);
+  assert.match(lib, /gravável pelo grupo ou por outros/);
+  for (const name of ['94-reconcile-production.sh', '96-switch-release.sh', '97-rollback-release.sh']) {
+    assert.match(fs.readFileSync(path.join(scriptsDir, name), 'utf8'), /verify_release_code_trusted/);
+  }
+});
+
+test('backup operacional exige criptografia, restauração isolada e retenção não destrutiva', () => {
+  const backup = fs.readFileSync(path.join(scriptsDir, '98-operational-backup.sh'), 'utf8');
+  assert.match(backup, /restore-tests/);
+  assert.match(backup, /run_storage "\$\{release\}" checkpoint/);
+  assert.match(backup, /--target/);
+  assert.doesNotMatch(backup, /storage\/data\/operational\.sqlcipher.*rm /);
+  const policy = JSON.parse(fs.readFileSync(path.join(root, 'ops/backup-policy.json'), 'utf8'));
+  assert.deepEqual(policy.operational, {daily: 7, weekly: 4, monthly: 6});
+  assert.equal(policy.warnings.sameHostIsNotDisasterRecovery, true);
+});
+
+test('documentação versionada de segurança não expõe detalhes privados da VPS', () => {
+  const document = fs.readFileSync(path.join(root, 'docs/security-operations.md'), 'utf8');
+  assert.match(document, /Cloudflare não substitui firewall na origem/);
+  assert.match(document, /NEEDRESTART_MODE=l/);
+  assert.match(document, /restore-tests/);
+  assert.doesNotMatch(document, /\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  assert.doesNotMatch(document, /api-ordin-flow|contas-api|contrle_ticket|whisper-stt/);
+  assert.doesNotMatch(document, /\b(?:3001|3100|3333|5432|8001)\b/);
 });
 
 test('run_npm prioriza o Node independente e não usa npm_config_jobs', () => {

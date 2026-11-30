@@ -11,5 +11,8 @@ else
   exit 1
 fi
 
-systemctl reload nginx
+if ! systemctl reload nginx; then
+  logger -t pulsobit-certbot "nginx reload failed after certificate renewal"
+  exit 1
+fi
 logger -t pulsobit-certbot "nginx reload completed after certificate renewal"

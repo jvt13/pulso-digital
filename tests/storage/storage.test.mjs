@@ -33,6 +33,11 @@ import {NewsroomRepository} from '../../src/newsroom/repository.mjs';
 import {RadarRepository} from '../../src/radar/repository.mjs';
 import {Repository as EditorialRepository} from '../../src/editorial/repository.mjs';
 import {transition} from '../../src/editorial/lifecycle.mjs';
+import {
+  createOperationalBackup,
+  inspectOperationalBackup,
+  operationalBackupRetentionPlan,
+} from '../../src/ops/backup.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const key = Buffer.alloc(32, 5);
@@ -594,6 +599,77 @@ test('storage: SQLite ativo cria checkpoint sem arquivos legados state.json', t 
   assert.equal(verified.metrics.counts.radarTopics, 1);
   assert.equal(verified.metrics.counts.drafts, 1);
   assert.equal(verified.metrics.counts.editorialRecords, 1);
+});
+
+test('backup: bundle operacional é cifrado, autenticado e restaurável em diretório isolado', async t => {
+  const fx = prepareOperationalFixture(t);
+  migrateOperational(fx.dir, fx.config, fx.packageJson, key);
+  activateOperational(fx.dir, fx.config, fx.packageJson, key);
+  const checkpoint = createCheckpoint(fx.dir, fx.config, fx.packageJson, key);
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'pulso-backup-output-'));
+  const restore = fs.mkdtempSync(path.join(os.tmpdir(), 'pulso-backup-restore-'));
+  t.after(() => fs.rmSync(output, {recursive: true, force: true}));
+  t.after(() => fs.rmSync(restore, {recursive: true, force: true}));
+  const backup = await createOperationalBackup(fx.dir, {
+    snapshotId: checkpoint.snapshotId,
+    outputDir: output,
+    key,
+    now: '2026-11-30T12:00:00.000Z',
+  });
+  assert.equal(backup.containsStorageKey, false);
+  assert.equal(backup.keyRequiredSeparately, true);
+  assert.equal(fs.existsSync(backup.output), true);
+  const archiveBytes = fs.readFileSync(backup.output);
+  assert.equal(archiveBytes.includes(Buffer.from('GET / HTTP/1.1')), false);
+
+  const target = path.join(restore, 'verified');
+  const verified = await inspectOperationalBackup(fx.dir, {
+    backupPath: backup.output,
+    key,
+    extractDir: target,
+  });
+  assert.equal(verified.authenticated, true);
+  assert.equal(verified.snapshotId, checkpoint.snapshotId);
+  assert.equal(verified.schemaVersion, 5);
+  assert.equal(verified.counts.radarTopics, 1);
+  assert.equal(fs.existsSync(path.join(target, 'storage/data/operational.sqlcipher')), true);
+  assert.equal(fs.existsSync(path.join(target, 'storage/data/operational.json')), true);
+  assert.equal(fs.existsSync(path.join(target, 'backup-manifest.json')), true);
+  await assert.rejects(
+    () => inspectOperationalBackup(fx.dir, {
+      backupPath: backup.output,
+      key: Buffer.alloc(32, 9),
+      extractDir: path.join(restore, 'wrong-key'),
+    }),
+    {code: 'KEY_MISMATCH'},
+  );
+
+  const tampered = `${backup.output}.tampered`;
+  fs.copyFileSync(backup.output, tampered);
+  const tamperedBytes = fs.readFileSync(tampered);
+  tamperedBytes[tamperedBytes.length - 20] ^= 0xff;
+  fs.writeFileSync(tampered, tamperedBytes);
+  await assert.rejects(
+    () => inspectOperationalBackup(fx.dir, {
+      backupPath: tampered,
+      key,
+      extractDir: path.join(restore, 'tampered'),
+    }),
+    {code: 'BACKUP_AUTHENTICATION'},
+  );
+});
+
+test('backup: retenção diária, semanal e mensal é apenas simulação', () => {
+  const items = Array.from({length: 40}, (_, index) => ({
+    archive: `backup-${String(index).padStart(2, '0')}.pulsobackup`,
+    createdAt: new Date(Date.UTC(2026, 10, 30 - index)).toISOString(),
+  }));
+  const plan = operationalBackupRetentionPlan(items, {daily: 7, weekly: 4, monthly: 3});
+  assert.equal(plan.simulation, true);
+  assert.equal(plan.automaticDeletion, false);
+  assert(plan.retained.length > 0);
+  assert(plan.removalCandidates.length > 0);
+  assert.equal(plan.retained[0].reason, 'latest');
 });
 
 test('storage: CLI operacional expõe migrate, compare, activate, status e metrics', t => {

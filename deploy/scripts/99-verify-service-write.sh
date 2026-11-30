@@ -32,9 +32,9 @@ for path in "${paths[@]}"; do
   [[ -d ${path} && ! -L ${path} ]] || die "diretório ausente ou inseguro: ${path}."
   mode=$(stat -c '%a' "${path}")
   [[ ${mode} != "777" ]] || die "permissão 777 proibida: ${path}."
-  runuser -u "${SERVICE_USER}" -- test -w "${path}" ||
+  run_as_service test -w "${path}" ||
     die "${SERVICE_USER} não possui escrita Unix em ${path}."
-  runuser -u "${SERVICE_USER}" -- sh -c \
+  run_as_service sh -c \
     'umask 007; printf "write-probe\n" > "$1/$2"; mv "$1/$2" "$1/$2.renamed"' \
     sh "${path}" "${probe}"
   [[ -f "${path}/${probe}.renamed" ]] ||

@@ -91,6 +91,11 @@ tar -C "${REPO_ROOT}" \
   --exclude=.git --exclude=node_modules --exclude=dist --exclude=reports \
   --exclude=storage/data --exclude=storage/archive --exclude=.env --exclude='.env.*' \
   -cf - . | tar -C "${TARGET}" -xf -
+find "${TARGET}" -path "${TARGET}/.git" -prune -o -type d -exec chmod 0755 {} +
+find "${TARGET}" -path "${TARGET}/.git" -prune -o -type f -exec chmod 0644 {} +
+find "${TARGET}/deploy/scripts" "${TARGET}/tests/deploy" \
+  -maxdepth 1 -type f -name '*.sh' -exec chmod 0755 {} +
+chmod 0755 "${TARGET}/deploy/letsencrypt/renewal-hooks/deploy/pulsobit-nginx.sh"
 git -C "${TARGET}" add -A
 git -C "${TARGET}" -c user.name=PulsoTest -c user.email=pulso@example.invalid \
   commit --quiet -m "sandbox updater fix"
@@ -171,14 +176,34 @@ run_interactive /bin/bash "${TARGET}/deploy/scripts/96-switch-release.sh" \
 [[ $(find "${TEST_ROOT}/var/lib/pulso-digital/storage/data/snapshots" -mindepth 1 -maxdepth 1 -type d | wc -l) -ge 1 ]]
 web_hash_after_success=$(sha256sum "${TEST_ROOT}/var/www/pulso-digital/index.html" | awk '{print $1}')
 
+printf 'FULL_UPDATE_STEP=service-write\n'
+/bin/bash "${TARGET}/deploy/scripts/99-verify-service-write.sh"
+
+printf 'FULL_UPDATE_STEP=operational-backup\n'
+backup_script="${TARGET}/deploy/scripts/98-operational-backup.sh"
+/bin/bash "${backup_script}" --create >"${TEST_ROOT}/backup-create.json"
+archive=$(find "${STATE_ROOT}/backups" -maxdepth 1 -type f -name '*.pulsobackup' -print -quit)
+[[ -n ${archive} && -f ${archive} ]]
+/bin/bash "${backup_script}" --verify "${archive}" >"${TEST_ROOT}/backup-verify.json"
+/bin/bash "${backup_script}" --list >"${TEST_ROOT}/backup-list.json"
+/bin/bash "${backup_script}" --retention >"${TEST_ROOT}/backup-retention.json"
+grep -q '"authenticated": true' "${TEST_ROOT}/backup-verify.json"
+grep -q '"simulation": true' "${TEST_ROOT}/backup-retention.json"
+[[ $(find "${STATE_ROOT}/restore-tests" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 0 ]]
+
 git clone --quiet "${REPO_ROOT}" "${FAIL_TARGET}"
 tar -C "${REPO_ROOT}" \
   --exclude=.git --exclude=node_modules --exclude=dist --exclude=reports \
   --exclude=storage/data --exclude=storage/archive --exclude=.env --exclude='.env.*' \
   -cf - . | tar -C "${FAIL_TARGET}" -xf -
+find "${FAIL_TARGET}" -path "${FAIL_TARGET}/.git" -prune -o -type d -exec chmod 0755 {} +
+find "${FAIL_TARGET}" -path "${FAIL_TARGET}/.git" -prune -o -type f -exec chmod 0644 {} +
+find "${FAIL_TARGET}/deploy/scripts" "${FAIL_TARGET}/tests/deploy" \
+  -maxdepth 1 -type f -name '*.sh' -exec chmod 0755 {} +
+chmod 0755 "${FAIL_TARGET}/deploy/letsencrypt/renewal-hooks/deploy/pulsobit-nginx.sh"
 node_fail="${FAIL_TARGET}/package.json"
 lock_fail="${FAIL_TARGET}/package-lock.json"
-sed -i 's/"version": "1.6.0"/"version": "1.6.1"/' "${node_fail}" "${lock_fail}"
+sed -i 's/"version": "1.6.1"/"version": "1.6.2"/' "${node_fail}" "${lock_fail}"
 git -C "${FAIL_TARGET}" add -A
 git -C "${FAIL_TARGET}" -c user.name=PulsoTest -c user.email=pulso@example.invalid \
   commit --quiet -m "sandbox forced failure target"

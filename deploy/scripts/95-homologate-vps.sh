@@ -33,9 +33,7 @@ if [[ -n ${baseline_file} ]]; then
   rm -f -- "${current_metrics}"
   trap - EXIT
 else
-  runuser -u "${SERVICE_USER}" -- env \
-    PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-    PULSO_DATA_ROOT="${PULSO_DATA_ROOT}" \
+  run_with_service_env \
     "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${verification_root}" "${root}/deploy/pd0072-expected-counts.json"
 fi
 verify_safe_state

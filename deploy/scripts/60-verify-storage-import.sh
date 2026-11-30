@@ -29,16 +29,10 @@ find "${import_root}" -type d -exec chmod 0700 {} +
 find "${import_root}" -type f -exec chmod 0600 {} +
 
 root=$(repo_root)
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${import_root}" \
+run_with_service_env env PULSO_DATA_ROOT="${import_root}" \
   "${NODE_BIN}" "${root}/src/storage/cli.mjs" verify
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${import_root}" \
+run_with_service_env env PULSO_DATA_ROOT="${import_root}" \
   "${NODE_BIN}" "${root}/src/storage/cli.mjs" verify --snapshot "${snapshot_id}"
-runuser -u "${SERVICE_USER}" -- env \
-  PULSO_STORAGE_KEY="${PULSO_STORAGE_KEY}" \
-  PULSO_DATA_ROOT="${import_root}" \
+run_with_service_env env PULSO_DATA_ROOT="${import_root}" \
   "${NODE_BIN}" "${root}/tools/verify-expected-state.mjs" "${root}" "${root}/deploy/pd0072-expected-counts.json"
 log "import verificado no diretório isolado; nenhum estado ativo foi alterado"
