@@ -16,6 +16,7 @@ import {
 import {listSnapshots, loadProjectConfig, selectSnapshot} from '../storage/snapshots.mjs';
 import {runtimeDataPath} from '../runtime/paths.mjs';
 import {AutomationRepository} from '../automation/repository.mjs';
+import {adminDerivedKey} from '../admin/config.mjs';
 
 const MAGIC = Buffer.from('PULSO-OPERATIONAL-BACKUP-1\n', 'utf8');
 const HEADER_LIMIT = 65536;
@@ -221,6 +222,7 @@ export async function createOperationalBackup(root, {
       [paths.database, 'operational.sqlcipher'],
       [paths.marker, 'operational.json'],
       [paths.receipt, 'operational-migration.json'],
+      [path.join(paths.data, 'admin-control.sqlcipher'), 'admin-control.sqlcipher'],
     ]) {
       if (!fs.existsSync(source)) continue;
       regularFile(source, name);
@@ -299,6 +301,10 @@ export async function inspectOperationalBackup(root, {backupPath, key, extractDi
     const snapshot = verifySnapshot(snapshotDir, key, config);
     const databaseFile = path.join(target, 'storage/data/operational.sqlcipher');
     const database = verifyDatabase(databaseFile, key);
+    const adminDatabaseFile = path.join(target, 'storage/data/admin-control.sqlcipher');
+    const adminDatabase = fs.existsSync(adminDatabaseFile)
+      ? verifyDatabase(adminDatabaseFile, adminDerivedKey(key))
+      : null;
     const marker = JSON.parse(fs.readFileSync(path.join(target, 'storage/data/operational.json'), 'utf8'));
     verifyManifestSignature(marker, key);
     return {
@@ -307,6 +313,7 @@ export async function inspectOperationalBackup(root, {backupPath, key, extractDi
       target,
       snapshotId: snapshot.snapshotId,
       schemaVersion: database.schemaVersion,
+      adminControlVersion: adminDatabase?.schemaVersion ?? null,
       counts: snapshot.metrics.counts,
       archiveSha256: sha256File(path.resolve(backupPath)),
     };

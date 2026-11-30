@@ -1,4 +1,4 @@
-# PulsoBit — v1.6.0
+# PulsoBit — v1.7.0
 
 Portal editorial em português com 8 matérias públicas, 5 editorias e busca. O nome
 técnico e o repositório continuam `pulso-digital`; a marca pública é **PulsoBit** e o
@@ -9,6 +9,7 @@ domínio de produção é `https://pulsobit.tech`.
 - Para executar via HTTP (Node.js 24+): `npm start`, depois http://localhost:8080.
 - Para regenerar páginas: `npm run build`. Para testar: `npm test`. Execute antes `npm ci` para instalar o parser XML e o módulo SQLite fixados no lockfile.
 - Builds independentes: `npm run build:homologation` e `npm run build:production`, com verificação por `npm run verify:homologation` e `npm run verify:production`.
+- Central administrativa privada: `npm run admin:create-user -- USUARIO` na primeira configuração e `npm run admin:start`; abre apenas em `http://127.0.0.1:4100/`. Consulte [docs/admin-center.md](docs/admin-center.md).
 - Ambientes, base path e indexação ficam em `site/environments.json`. Produção permanece em pré-lançamento com `noindex` até autorização explícita do operador.
 - Hospedagem: publique **somente** a pasta `public/` em hospedagem estática. O servidor incluído é apenas para desenvolvimento local.
 
@@ -81,7 +82,7 @@ domínio de produção é `https://pulsobit.tech`.
 - O workflow `.github/workflows/pages.yml` executa a geração existente e os testes com Node.js 24 antes de publicar exclusivamente `public/`. É acionado por push em `main` ou manualmente em Actions.
 - A origem de publicação em Settings → Pages deve ser **GitHub Actions**. Não há domínio personalizado nem publicidade ativa.
 - `site/environments.json` define URL, base path, saída, indexação e limites de cada ambiente. O build de homologação injeta `https://jvt13.github.io/pulso-digital`; o de produção injeta `https://pulsobit.tech`. CSS, JavaScript, imagens e navegação usam caminhos relativos.
-- Relatórios e capturas operacionais ficam em `reports/`, ignorada pelo Git e fora do artefato publicado. Playwright foi usado apenas na homologação, sem adicionar dependências ao projeto.
+- Relatórios e capturas operacionais ficam em `reports/`, ignorada pelo Git e fora do artefato publicado. `playwright-core` é dependência de desenvolvimento e usa Chrome/Edge já instalado, sem baixar navegador adicional.
 - O `robots.txt` de homologação fica em `/pulso-digital/robots.txt` e o sitemap em `/pulso-digital/sitemap.xml`. Ambos os ambientes permanecem com indexação desativada nesta versão.
 
 ## Configuração antes da publicação
@@ -103,7 +104,7 @@ domínio de produção é `https://pulsobit.tech`.
 `content/articles.json`: fonte única das matérias, com slug, categoria, título, resumo, data de publicação, data do fato opcional, tags, imagem, seções e fontes. `src/build.mjs`: gerador. `src/art.mjs`: arte conceitual local. `public/assets`: CSS, JS e imagens. `public/`: saída pronta para servir.
 
 ## Automação editorial supervisionada
-O orquestrador da versão 1.6.0 coordena radar, seleção, pesquisa, evidências, redação, validação determinística, revisão independente, preparação de imagem, importação privada e elegibilidade de publicação. A automação inicia pausada, não aprova, não publica e mantém a IA real desativada por padrão. Resultados de revisão `changes-required`, imagem pendente ou aprovação ausente bloqueiam publicação. Não republicar feeds ou artigos; usar tendências como sinal de interesse, não como fonte factual. A seleção “No radar” atual é editorial, não um ranking real.
+O orquestrador da versão 1.7.0 coordena radar, seleção, pesquisa, evidências, redação, validação determinística, revisão independente, preparação de imagem, importação privada e elegibilidade de publicação. A central administrativa reutiliza esses serviços sem criar motor paralelo. A automação inicia pausada, não aprova, não publica e mantém a IA real desativada por padrão. Resultados de revisão `changes-required`, imagem pendente ou aprovação ausente bloqueiam publicação. Não republicar feeds ou artigos; usar tendências como sinal de interesse, não como fonte factual. A seleção “No radar” atual é editorial, não um ranking real.
 
 ### Publicação controlada
 

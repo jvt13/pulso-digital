@@ -38,6 +38,8 @@ import {
   inspectOperationalBackup,
   operationalBackupRetentionPlan,
 } from '../../src/ops/backup.mjs';
+import {AdminStore} from '../../src/admin/store.mjs';
+import {adminDerivedKey} from '../../src/admin/config.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const key = Buffer.alloc(32, 5);
@@ -606,6 +608,13 @@ test('backup: bundle operacional é cifrado, autenticado e restaurável em diret
   migrateOperational(fx.dir, fx.config, fx.packageJson, key);
   activateOperational(fx.dir, fx.config, fx.packageJson, key);
   const checkpoint = createCheckpoint(fx.dir, fx.config, fx.packageJson, key);
+  const adminStore = new AdminStore({
+    dbPath: path.join(fx.dir, 'storage/data/admin-control.sqlcipher'),
+    key: adminDerivedKey(key),
+    passwordParameters: {algorithm: 'scrypt', cost: 16384, blockSize: 8, parallelization: 1, keyLength: 64, maxMemory: 67108864},
+  });
+  await adminStore.createUser('backup-admin', 'senha-administrativa-backup');
+  adminStore.close();
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 'pulso-backup-output-'));
   const restore = fs.mkdtempSync(path.join(os.tmpdir(), 'pulso-backup-restore-'));
   t.after(() => fs.rmSync(output, {recursive: true, force: true}));
@@ -631,9 +640,11 @@ test('backup: bundle operacional é cifrado, autenticado e restaurável em diret
   assert.equal(verified.authenticated, true);
   assert.equal(verified.snapshotId, checkpoint.snapshotId);
   assert.equal(verified.schemaVersion, 5);
+  assert.equal(verified.adminControlVersion, 1);
   assert.equal(verified.counts.radarTopics, 1);
   assert.equal(fs.existsSync(path.join(target, 'storage/data/operational.sqlcipher')), true);
   assert.equal(fs.existsSync(path.join(target, 'storage/data/operational.json')), true);
+  assert.equal(fs.existsSync(path.join(target, 'storage/data/admin-control.sqlcipher')), true);
   assert.equal(fs.existsSync(path.join(target, 'backup-manifest.json')), true);
   await assert.rejects(
     () => inspectOperationalBackup(fx.dir, {

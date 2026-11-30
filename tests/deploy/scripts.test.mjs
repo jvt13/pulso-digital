@@ -101,7 +101,7 @@ test('Nginx é exclusivo do PulsoBit e não cria servidor default', () => {
 
 test('scripts mantêm automação, IA, indexação e publicidade desativadas', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageJson.version, '1.6.1');
+  assert.equal(packageJson.version, '1.7.0');
   const site = JSON.parse(fs.readFileSync(path.join(root, 'site/environments.json'), 'utf8'));
   assert.equal(site.environments.production.indexing, false);
   assert.equal(site.environments.production.adsense, false);

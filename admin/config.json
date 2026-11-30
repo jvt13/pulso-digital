@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0",
+  "host": "127.0.0.1",
+  "port": 4100,
+  "sessionTtlMs": 28800000,
+  "sessionIdleMs": 1800000,
+  "loginWindowMs": 900000,
+  "loginMaxAttempts": 5,
+  "bodyLimitBytes": 65536,
+  "cookieName": "pulso_admin_session",
+  "secureCookies": false,
+  "trustedHosts": [
+    "127.0.0.1:4100",
+    "localhost:4100"
+  ],
+  "trustedOrigins": [
+    "http://127.0.0.1:4100",
+    "http://localhost:4100"
+  ],
+  "password": {
+    "algorithm": "scrypt",
+    "cost": 32768,
+    "blockSize": 8,
+    "parallelization": 1,
+    "keyLength": 64,
+    "maxMemory": 67108864
+  }
+}

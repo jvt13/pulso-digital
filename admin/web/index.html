@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="color-scheme" content="light dark">
+  <title>PulsoBit Admin</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="boot" class="boot" role="status">
+    <img src="/logo.svg" alt="" width="210" height="49">
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Verificando sessão administrativa…</p>
+  </div>
+
+  <section id="login-screen" class="login-screen" hidden>
+    <div class="login-card">
+      <div class="login-brand"><img src="/logo.svg" alt="PulsoBit" width="230" height="54"></div>
+      <p class="eyebrow">Central de Controle</p>
+      <h1>Acesso administrativo</h1>
+      <p id="login-help" class="muted">Use a credencial local configurada no servidor.</p>
+      <form id="login-form" autocomplete="on">
+        <label for="login-user">Usuário</label>
+        <input id="login-user" name="username" autocomplete="username" required maxlength="64">
+        <label for="login-password">Senha</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="200">
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button class="primary wide" type="submit">Entrar</button>
+      </form>
+      <div class="security-note">
+        <strong>Ambiente local</strong>
+        Sessão protegida por cookie HttpOnly. Nenhuma credencial é armazenada no navegador.
+      </div>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="brand-row">
+        <img src="/logo.svg" alt="PulsoBit" width="186" height="43">
+        <button id="close-nav" class="icon-button mobile-only" type="button" aria-label="Fechar menu">×</button>
+      </div>
+      <p class="environment-badge">LOCAL · LOOPBACK</p>
+      <nav id="main-nav" aria-label="Navegação principal">
+        <button data-view="dashboard" class="nav-item active"><span>▦</span> Visão geral</button>
+        <button data-view="radar" class="nav-item"><span>⌁</span> Radar</button>
+        <button data-view="articles" class="nav-item"><span>¶</span> Redação</button>
+        <button data-view="images" class="nav-item"><span>▧</span> Imagens</button>
+        <button data-view="publications" class="nav-item"><span>◎</span> Publicações</button>
+        <button data-view="automation" class="nav-item"><span>⟳</span> Automação</button>
+        <button data-view="ai" class="nav-item"><span>∑</span> Consumo de IA</button>
+        <button data-view="system" class="nav-item"><span>▤</span> Sistema e backup</button>
+        <button data-view="settings" class="nav-item"><span>⚙</span> Configurações</button>
+        <button data-view="audit" class="nav-item"><span>≡</span> Histórico</button>
+      </nav>
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        Produção não conectada
+      </div>
+    </aside>
+    <div id="nav-backdrop" class="nav-backdrop"></div>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button id="open-nav" class="icon-button mobile-only" type="button" aria-label="Abrir menu">☰</button>
+        <div>
+          <p class="eyebrow">PulsoBit</p>
+          <h1 id="view-title">Visão geral</h1>
+        </div>
+        <div class="topbar-actions">
+          <span id="fixture-banner" class="badge warning" hidden>DADOS SINTÉTICOS</span>
+          <button id="theme-toggle" class="icon-button" type="button" aria-label="Alternar tema">◐</button>
+          <button id="logout" class="secondary compact" type="button">Sair</button>
+        </div>
+      </header>
+
+      <main id="view-root" tabindex="-1">
+        <div class="loading-panel"><div class="spinner"></div><p>Carregando dados operacionais…</p></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

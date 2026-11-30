@@ -1,5 +1,6 @@
 /reports/
 /dist/
+/backups/
 node_modules/
 *.log
 .env
