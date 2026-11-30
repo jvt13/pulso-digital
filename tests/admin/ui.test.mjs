@@ -180,6 +180,7 @@ test('admin UI: login, navegação desktop/mobile, tema e evidências visuais', 
   await page.getByRole('button', {name: /Redação/}).click();
   await page.locator('table').waitFor();
   await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
   await page.locator('#open-nav').click();
   assert.equal(await page.locator('#sidebar').evaluate((element) => element.classList.contains('open')), true);

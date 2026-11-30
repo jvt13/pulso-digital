@@ -89,7 +89,11 @@ test('admin: credencial inicial exige terminal interativo e não aceita senha po
     cwd: path.resolve('.'),
     input: 'senha-administrativa-via-pipe\nsenha-administrativa-via-pipe\n',
     encoding: 'utf8',
-    env: {...process.env, PULSO_DATA_ROOT: dataRoot},
+    env: {
+      ...process.env,
+      PULSO_DATA_ROOT: dataRoot,
+      PULSO_STORAGE_KEY: crypto.randomBytes(32).toString('hex'),
+    },
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /terminal interativo/);
