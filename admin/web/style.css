@@ -38,10 +38,12 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { min-height: 100%; background: var(--bg); }
+html { min-height: 100%; max-width: 100%; overflow-x: clip; background: var(--bg); }
 body {
   margin: 0;
   min-height: 100vh;
+  max-width: 100%;
+  overflow-x: clip;
   color: var(--text);
   background:
     radial-gradient(circle at 92% 4%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 28rem),
@@ -206,7 +208,7 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none !important;
   font-size: .78rem;
 }
 .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); margin-right: 6px; }
-.workspace { min-width: 0; }
+.workspace { min-width: 0; max-width: 100%; }
 .topbar {
   position: sticky;
   top: 0;
@@ -222,7 +224,7 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none !important;
 }
 .topbar h1 { margin: 0; font-size: 1.35rem; }
 .topbar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-#view-root { padding: 28px clamp(18px, 3vw, 38px) 48px; }
+#view-root { min-width: 0; max-width: 100%; padding: 28px clamp(18px, 3vw, 38px) 48px; }
 .mobile-only { display: none; }
 .nav-backdrop { display: none; }
 
@@ -268,7 +270,7 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none !important;
 .badge.warning, .badge.blocked, .badge.pending, .badge.image-pending, .badge.deferred { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .badge.danger, .badge.failed, .badge.rejected, .badge.dismissed, .badge.critical { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
 
-.table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 13px; }
+.table-wrap { width: 100%; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 13px; }
 table { width: 100%; border-collapse: collapse; font-size: .86rem; }
 th, td { padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); background: var(--surface-2); font-size: .72rem; letter-spacing: .045em; text-transform: uppercase; white-space: nowrap; }
