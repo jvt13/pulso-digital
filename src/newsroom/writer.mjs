@@ -21,6 +21,7 @@ export async function writeWithBudget(
     freeTierConfirmed = false,
     transport,
     fixture,
+    runContext = null,
   } = {},
 ) {
   check(!dossier.insufficient, 'RESEARCH_INSUFFICIENT', 'Pesquisa insuficiente para redação.');
@@ -50,6 +51,9 @@ export async function writeWithBudget(
       model: model || 'mock-sintetico',
       prompt: message,
       now: repo.now(),
+      stage: 'write',
+      runId: runContext?.runId || null,
+      jobId: runContext?.jobId || null,
       maxOutputTokens,
     });
   } catch (error) {

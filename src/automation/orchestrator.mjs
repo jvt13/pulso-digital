@@ -15,6 +15,8 @@ import {evaluatePublicationEligibility} from '../newsroom/publication-eligibilit
 import {createCheckpoint, loadProjectConfig, selectSnapshot} from '../storage/snapshots.mjs';
 import {verifySnapshot} from '../storage/integrity.mjs';
 import {loadStorageKey} from '../storage/env.mjs';
+import {Repository as EditorialRepository} from '../editorial/repository.mjs';
+import {EditorialEngine} from '../editorial/engine.mjs';
 
 export class AutomationOrchestrator {
   constructor(root, {now = () => new Date().toISOString(), dependencies = {}} = {}) {
@@ -27,6 +29,7 @@ export class AutomationOrchestrator {
     this.newsroom = dependencies.newsroom || new NewsroomEngine(this.newsroomRepo, dependencies.newsroomDependencies || {});
     this.reviewEngine = dependencies.reviewEngine || new ReviewEngine(this.newsroomRepo, {dependencies: {geminiTransport: dependencies.reviewTransport}});
     this.radar = dependencies.radarEngine || new RadarEngine(new RadarRepository(this.root), dependencies.radarDependencies || {});
+    this.editorialRepo = dependencies.editorialRepo || new EditorialRepository(this.root);
     this.pipeline = new Pipeline({
       repository: this.repository,
       config: this.config,
@@ -35,6 +38,8 @@ export class AutomationOrchestrator {
       radarEngine: this.radar,
       publicationEligibility: dependencies.publicationEligibility || ((topicId) => evaluatePublicationEligibility(this.newsroomRepo, topicId)),
       backup: dependencies.backup || this._backup.bind(this),
+      editorialRepo: this.editorialRepo,
+      editorialEngineFactory: dependencies.editorialEngine || ((repo) => new EditorialEngine(repo, {allowPolicyAuthorization: true})),
       now,
     });
   }
@@ -48,11 +53,12 @@ export class AutomationOrchestrator {
     const state = this.repository.readOrNull();
     const effective = state || defaultAutomationState(this.config, this.now());
     const metrics = this.repository.metrics();
+    const publicationPolicy = this.editorialRepo.config.publicationPolicy;
     return {
       backend: 'sqlite',
       initialized: Boolean(state),
       paused: effective.control.paused,
-      nextRunAt: state ? nextRunAt(state) : null,
+      nextRunAt: state && !effective.control.paused ? nextRunAt(state) : null,
       lastRunAt: effective.control.lastRunAt,
       lastBackupAt: effective.control.lastBackupAt,
       schedules: effective.schedules,
@@ -71,8 +77,10 @@ export class AutomationOrchestrator {
       },
       ai: {enabled: this.config.ai.enabled, provider: this.config.ai.provider, model: this.config.ai.model, reviewProvider: this.config.ai.reviewProvider},
       databaseBytes: metrics.databaseBytes,
-      automaticApproval: false,
+      automaticApproval: publicationPolicy.mode === 'autonomous-controlled',
       automaticPublication: false,
+      publicationMode: publicationPolicy.mode,
+      autonomousSimulationOnly: publicationPolicy.autonomousSimulationOnly,
     };
   }
 
@@ -95,7 +103,10 @@ export class AutomationOrchestrator {
     };
   }
 
-  async runOnce({dryRun = false, mode = 'once', freeTierConfirmed = false, maxArticles = this.config.maxArticlesPerDay, activity = null} = {}) {
+  async runOnce({dryRun = false, mode = 'once', freeTierConfirmed = false, maxArticles = this.config.maxArticlesPerDay, activity = null, sandboxPublication = false} = {}) {
+    if (sandboxPublication && this.config.sandboxPublicationEnabled !== true) {
+      throw Object.assign(new Error('Publicação sandbox exige habilitação explícita na raiz isolada.'), {code: 'SANDBOX_PUBLICATION_REQUIRED'});
+    }
     if (!Number.isInteger(maxArticles) || maxArticles < 1 || maxArticles > this.config.maxArticlesPerDay) {
       throw Object.assign(new Error('Limite de matérias da execução inválido.'), {code: 'LIMIT'});
     }
@@ -163,6 +174,7 @@ export class AutomationOrchestrator {
             },
             freeTierConfirmed,
             maxArticles,
+            sandboxPublication,
           });
           run.status = 'completed';
         } catch (error) {
@@ -185,7 +197,7 @@ export class AutomationOrchestrator {
         mode,
         runs,
         state: {paused: state.control.paused, jobsToday: jobsToday(state), openJobs: state.jobs.filter((job) => ['queued', 'running', 'recovery-required'].includes(job.status)).length},
-        automaticApproval: false,
+        automaticApproval: sandboxPublication && state.jobs.some((job) => job.result?.automaticApproval === true),
         automaticPublication: false,
       };
     });
@@ -202,6 +214,7 @@ export class AutomationOrchestrator {
         model: this.dependencies.model || this.config.ai.model,
         fixture: this.dependencies.fixture || null,
         writeTransport: this.dependencies.writeTransport || null,
+        reviewTransport: this.dependencies.reviewTransport || null,
       });
     }
     throw Object.assign(new Error(`Atividade desconhecida: ${run.activity}.`), {code: 'AUTOMATION_ACTIVITY'});
@@ -261,7 +274,7 @@ export class AutomationOrchestrator {
       automation: {
         initialized: Boolean(state),
         paused: state?.control.paused ?? true,
-        nextRunAt: state ? nextRunAt(state) : null,
+        nextRunAt: state && !state.control.paused ? nextRunAt(state) : null,
         lastRunAt: state?.control.lastRunAt || null,
         lastBackupAt: state?.control.lastBackupAt || null,
         jobsToday: state ? jobsToday(state) : 0,

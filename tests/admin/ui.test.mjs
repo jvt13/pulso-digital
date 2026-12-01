@@ -76,11 +76,11 @@ function fixtureData() {
     publicationPerformed: false,
   };
   return {
-    dashboard: () => ({source: 'fixture', generatedAt: '2026-11-30T12:00:00.000Z', cards: {capturedTopics: 24, availableTopics: 7, dismissedTopics: 5, drafts: 3, validatedArticles: 2, publications: 1, pendingImages: 1, blockedJobs: 1, operationalErrors: 0, chargedTokens: 1200}, automation: {paused: true, nextRunAt: null, lastRunAt: '2026-11-30T11:00:00.000Z', automaticApproval: false, automaticPublication: false}, ai: {enabled: false, provider: 'groq', model: 'fixture', reviewProvider: 'gemini', incompleteCalls: 1}, recentActivity: [{at: '2026-11-30T11:30:00.000Z', action: 'health', namespace: 'automation', entityId: null}], lastBackup: {archive: 'fixture.pulsobackup', createdAt: '2026-11-30T10:00:00.000Z'}}),
+    dashboard: () => ({source: 'fixture', generatedAt: '2026-11-30T12:00:00.000Z', cards: {capturedTopics: 24, availableTopics: 7, dismissedTopics: 5, drafts: 3, validatedArticles: 2, publications: 1, pendingImages: 1, blockedJobs: 1, operationalErrors: 0, chargedTokens: 1200}, automation: {paused: true, nextRunAt: null, waitingForResume: true, lastRunAt: '2026-11-30T11:00:00.000Z', automaticApproval: false, automaticPublication: false}, ai: {enabled: false, provider: 'groq', model: 'fixture', reviewProvider: 'gemini', incompleteCalls: 1}, recentActivity: [{at: '2026-11-30T11:30:00.000Z', action: 'health', actionLabel: 'Monitoramento executado', namespace: 'automation', entityId: null}], lastBackup: {archive: 'fixture.pulsobackup', createdAt: '2026-11-30T10:00:00.000Z'}}),
     radarList: (query = {}) => ({items: [topic], pagination: {page: Number(query.page) || 1, pageSize: 25, total: 1, pages: 1}, filters: {categories: ['tecnologia'], statuses: ['queued']}}),
     radarDetail: () => detail,
     radarAction: () => topic,
-    articlesList: () => ({items: [{editorialId: article.editorialId, topicId: article.topicId, title: article.title, category: article.category, state: 'validated', validation: true, approval: false, policyAuthorization: false, updatedAt: topic.lastSeenAt}], pagination: {page: 1, pageSize: 25, total: 1, pages: 1}, filters: {states: ['validated']}}),
+    articlesList: () => ({items: [{editorialId: article.editorialId, topicId: article.topicId, title: article.title, category: article.category, categoryLabel: 'Tecnologia', state: 'validated', stateLabel: 'Validada', validation: true, approval: false, policyAuthorization: false, reviewStatus: 'completed', reviewStatusLabel: 'Concluída', reviewResult: 'pass', reviewStale: false, qualityScore: 88, evidenceCoverage: 100, riskLevel: 'low', eligibilityStatus: 'awaiting-human-approval', eligibilityLabel: 'Aguardando aprovação humana', blockers: [], updatedAt: topic.lastSeenAt}], pagination: {page: 1, pageSize: 25, total: 1, pages: 1}, filters: {states: ['validated']}, publicationMode: 'assisted'}),
     articleDetail: () => article,
     reviseArticle: () => ({status: 'imported'}),
     images: () => [{id: 'abcdefabcdefabcdefabcdef', topicId: topic.id, articleTitle: article.title, name: 'main.webp', mediaType: 'image/svg+xml', bytes: 120, sha256: 'a'.repeat(64), status: 'ready-to-import', rights: {caption: 'Ilustração sintética'}, url: '/api/images/abcdefabcdefabcdefabcdef/content'}],
@@ -89,8 +89,8 @@ function fixtureData() {
     automation: () => ({status: {paused: true, nextRunAt: null, lastRunAt: topic.lastSeenAt, schedules: [{activity: 'health', nextRunAt: null, lastRunAt: topic.lastSeenAt, lastStatus: 'completed'}], jobs: {open: 0, failed: 0, blocked: 1}, limits: {maxArticlesPerDay: 3, maxDailyTokens: 50000, maxMonthlySpendUsd: 0, maxConcurrentAiRequests: 1}}, plan: {}, jobs: [{id: 'job-fixture', topicId: topic.id, stage: 'review', status: 'blocked', error: {message: 'Fixture bloqueada'}}], runs: [], events: [{at: topic.lastSeenAt, type: 'health', severity: 'info', message: 'Fixture de evento'}], controls: {reason: 'Retomada real bloqueada'}}),
     automationAction: () => ({dryRun: true}),
     aiUsage: () => ({available: true, providers: [{provider: 'groq', model: 'fixture', role: 'redação', enabled: false, credentialConfigured: false}], totals: {calls: 1, incomplete: 0, reserved: 100, actual: 90, charged: 100, input: 50, output: 40, reasoning: 0, byStage: {write: 100}}, recentCalls: [{at: topic.lastSeenAt, provider: 'groq', model: 'fixture', status: 'complete', input: 50, output: 40, reasoning: 0, charged: 100}], freeTierClaim: 'não confirmada'}),
-    system: () => ({available: true, environment: 'fixture', currentVersion: '1.7.0', health: {host: 'fixture-local', storage: {schemaVersion: 5, databaseBytes: 1024, snapshotBytes: 2048}, evaluation: {status: 'warning', findings: [{severity: 'warning', code: 'FIXTURE', message: 'Dados sintéticos'}]}, disk: {freeBytes: 10 ** 9, freePercent: 50}, memory: {availableBytes: 10 ** 9, swapTotalBytes: 0}, backup: {latestArchive: 'fixture.pulsobackup', latestCreatedAt: topic.lastSeenAt, ageHours: 1, offsiteConfirmed: false}, certificate: {configured: false}, service: {active: false}}}),
-    settings: () => ({source: 'fixture', editable: [{key: 'radar.retentionDays', label: 'Retenção do radar', min: 1, max: 365, value: 30}], radar: {retentionDays: 30}, research: {maxSourcesPerTopic: 4}, publication: {mode: 'manual'}, security: {automaticApproval: false}, readOnlyReason: 'Fixture sintética'}),
+    system: () => ({available: true, environment: 'fixture', currentVersion: '1.8.0', health: {host: 'fixture-local', storage: {schemaVersion: 5, databaseBytes: 1024, snapshotBytes: 2048}, evaluation: {status: 'warning', findings: [{severity: 'warning', code: 'FIXTURE', message: 'Dados sintéticos'}]}, disk: {freeBytes: 10 ** 9, freePercent: 50}, memory: {availableBytes: 10 ** 9, swapTotalBytes: 0}, backup: {latestArchive: 'fixture.pulsobackup', latestCreatedAt: topic.lastSeenAt, ageHours: 1, offsiteConfirmed: false}, certificate: {configured: false}, service: {active: false}}}),
+    settings: () => ({source: 'fixture', editable: [{key: 'radar.retentionDays', type: 'number', unit: 'dias', label: 'Retenção do radar', min: 1, max: 365, value: 30}, {key: 'editorial.publicationMode', type: 'select', label: 'Modo operacional', value: 'manual', options: [{value: 'manual', label: 'Manual'}, {value: 'assisted', label: 'Assistido'}, {value: 'autonomous-controlled', label: 'Autônomo controlado (sandbox)'}]}], radar: {retentionDays: 30, sourceCount: 4, classificationVersion: '1.0'}, research: {maxSourcesPerTopic: 4, allowedHostCount: 3}, publication: {mode: 'manual', autonomousSimulationOnly: true, emergencyPause: false}, security: {automaticApproval: false, automaticPublication: false, adminLoopbackOnly: true}, writing: {provider: 'groq', model: 'fixture'}, review: {provider: 'gemini', model: 'fixture'}, aiLimits: {maxDailyTokens: 50000, maxMonthlySpendUsd: 0, maxConcurrentAiRequests: 1}, schedules: [{activity: 'radar', intervalMs: 1800000, enabled: true}], resilience: {maxStageAttempts: 3, maxBackoffMs: 60000, providerFailureThreshold: 3}, providerPolicy: {automaticPaidFallback: false}, readOnlyReason: 'Fixture sintética'}),
     updateSetting: (_key, value) => ({key: 'radar.retentionDays', value}),
   };
 }
@@ -147,6 +147,7 @@ test('admin UI: login, navegação desktop/mobile, tema e evidências visuais', 
   await page.locator('#login-password').fill('senha-administrativa-ui-123');
   await page.getByRole('button', {name: 'Entrar'}).click();
   await page.locator('.cards-grid').waitFor();
+  assert.match(await page.locator('#view-root').innerText(), /Aguarda retomada manual/);
   assert((await page.locator('.badge').filter({hasText: 'DADOS SINTÉTICOS'}).count()) >= 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
   if (process.env.PULSO_CAPTURE_ADMIN_SCREENSHOTS === '1') {
@@ -159,6 +160,10 @@ test('admin UI: login, navegação desktop/mobile, tema e evidências visuais', 
   }
   await page.getByRole('button', {name: /Redação/}).click();
   await page.locator('table').waitFor();
+  const articleListText = await page.locator('#view-root').innerText();
+  assert.match(articleListText, /Concluída · pass/);
+  assert.match(articleListText, /88/);
+  assert.match(articleListText, /Aguardando aprovação humana/);
   await page.locator('[data-action="article-detail"]').first().click();
   await page.locator('.drawer').waitFor();
   if (process.env.PULSO_CAPTURE_ADMIN_SCREENSHOTS === '1') {
@@ -176,6 +181,13 @@ test('admin UI: login, navegação desktop/mobile, tema e evidências visuais', 
     await page.getByRole('button', {name: new RegExp(label)}).click();
     await page.locator('.page-head').waitFor();
     assert.equal((await page.locator('#view-root').innerText()).includes('Não foi possível carregar'), false);
+    if (label === 'Configurações') {
+      assert.equal(await page.locator('form[data-form="setting"] select[name="value"]').count(), 1);
+    }
+    if (process.env.PULSO_CAPTURE_ADMIN_SCREENSHOTS === '1' && ['Automação', 'Configurações', 'Histórico'].includes(label)) {
+      const slug = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-').toLowerCase();
+      await page.screenshot({path: path.join(evidence, `${slug}-desktop.png`), fullPage: true});
+    }
   }
   await page.getByRole('button', {name: /Redação/}).click();
   await page.locator('table').waitFor();

@@ -8,7 +8,7 @@ const help = `Pulso Digital — automação editorial
 Uso: npm run automation -- COMANDO [opções]
 
 help | status | init | plan | health | metrics [--json]
-run --once [--confirm-free-tier] [--max-articles N] [--activity NOME] | run --dry-run
+run --once [--confirm-free-tier] [--sandbox-publication] [--max-articles N] [--activity NOME] | run --dry-run
 start [--max-iterations N] [--confirm-free-tier]
 pause --reason "Motivo" | resume
 jobs [--limit N] | history [--limit N]
@@ -19,7 +19,7 @@ start é primeiro plano, sem daemon próprio. Não há publicação automática.
 `;
 
 const commands = new Set(['help', 'status', 'init', 'plan', 'run', 'start', 'pause', 'resume', 'jobs', 'history', 'health', 'metrics', 'recover']);
-const booleanOptions = new Set(['json', 'once', 'dry-run', 'confirm-free-tier']);
+const booleanOptions = new Set(['json', 'once', 'dry-run', 'confirm-free-tier', 'sandbox-publication']);
 const valueOptions = new Set(['root', 'reason', 'limit', 'max-iterations', 'max-articles', 'activity']);
 
 function parse(argv) {
@@ -88,6 +88,7 @@ export async function main(argv = process.argv.slice(2)) {
           ...(await orchestrator.runOnce({
             dryRun: Boolean(opts['dry-run']),
             freeTierConfirmed: Boolean(opts['confirm-free-tier']),
+            sandboxPublication: Boolean(opts['sandbox-publication']),
             ...(opts['max-articles'] ? {maxArticles: Number(opts['max-articles'])} : {}),
             ...(opts.activity ? {activity: opts.activity} : {}),
           })),

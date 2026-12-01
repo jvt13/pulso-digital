@@ -17,7 +17,7 @@ export function automationHealth(repository, root) {
     databaseBytes: verified.databaseBytes,
     automation: {
       paused: state.control.paused,
-      nextRunAt: state.schedules.filter((schedule) => schedule.enabled).map((schedule) => schedule.nextRunAt).sort()[0] || null,
+      nextRunAt: state.control.paused ? null : state.schedules.filter((schedule) => schedule.enabled).map((schedule) => schedule.nextRunAt).sort()[0] || null,
       lastRunAt: state.control.lastRunAt,
       lastBackupAt: state.control.lastBackupAt,
       openJobs: open.length,

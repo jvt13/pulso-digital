@@ -20,6 +20,8 @@ import {Repository as EditorialRepository} from '../editorial/repository.mjs';
 import {EditorialEngine} from '../editorial/engine.mjs';
 import {createPrivatePreview} from '../editorial/preview.mjs';
 import {AutomationOrchestrator} from '../automation/orchestrator.mjs';
+import {evaluatePublicationEligibility} from '../newsroom/publication-eligibility.mjs';
+import {classifyEditorialRisk} from '../editorial/publication-policy.mjs';
 
 function pageOf(items, {page = 1, pageSize = 25} = {}) {
   const safePage = Math.min(Math.max(Number(page) || 1, 1), 100000);
@@ -33,6 +35,78 @@ function pageOf(items, {page = 1, pageSize = 25} = {}) {
 
 function text(value) {
   return String(value || '').toLocaleLowerCase('pt-BR');
+}
+
+const STATUS_LABELS = {
+  new: 'Nova',
+  queued: 'Na fila',
+  deferred: 'Adiada',
+  dismissed: 'Descartada',
+  'draft-generated': 'Rascunho gerado',
+  'review-required': 'Revisão necessária',
+  'image-pending': 'Imagem pendente',
+  'ready-to-import': 'Pronta para importar',
+  imported: 'Importada',
+  validated: 'Validada',
+  approved: 'Aprovada',
+  published: 'Publicada',
+  rejected: 'Rejeitada',
+  failed: 'Falhou',
+  blocked: 'Bloqueada',
+  completed: 'Concluída',
+  running: 'Em execução',
+  pending: 'Pendente',
+  planned: 'Planejada',
+  research: 'Pesquisa',
+  write: 'Redação',
+  verify: 'Validação determinística',
+  review: 'Revisão semântica',
+  image: 'Imagem',
+  import: 'Importação editorial',
+  eligibility: 'Elegibilidade',
+  publication: 'Publicação',
+  'publication-policy': 'Política de publicação',
+  'automatic-approval': 'Aprovação automatizada',
+  'editorial-validation': 'Validação editorial',
+  'retry-queued': 'Reenfileirada para sandbox',
+  'published-sandbox': 'Publicada em sandbox',
+  'awaiting-human-approval': 'Aguardando aprovação humana',
+  'queued-for-human-approval': 'Na fila para aprovação humana',
+  'ready-for-manual-publish': 'Pronta para publicação manual',
+  'simulation-eligible': 'Elegível em simulação',
+  'simulation-human-approval-required': 'Simulação exige aprovação humana',
+};
+
+const CATEGORY_LABELS = {
+  tecnologia: 'Tecnologia',
+  ia: 'Inteligência artificial',
+  games: 'Games',
+  espaco: 'Espaço',
+  tendencias: 'Tendências',
+};
+
+const ACTION_LABELS = {
+  login: 'Login realizado',
+  logout: 'Sessão encerrada',
+  'admin-user-created': 'Credencial administrativa criada',
+  'radar-select': 'Pauta selecionada',
+  'radar-dismiss': 'Pauta descartada',
+  'radar-reassess': 'Radar reavaliado',
+  'article-revise': 'Redação revisada',
+  'article-private-preview': 'Prévia privada gerada',
+  'article-verify': 'Validação editorial executada',
+  'automation-pause': 'Automação pausada',
+  'automation-simulate': 'Automação simulada',
+  'automation-retry': 'Job reenfileirado em sandbox',
+  'setting-update': 'Configuração atualizada',
+};
+
+function statusLabel(value) {
+  return STATUS_LABELS[value] || value || 'Indisponível';
+}
+
+function categoryLabel(value) {
+  return CATEGORY_LABELS[value] || value || 'Sem editoria';
 }
 
 function assetId(relative) {
@@ -81,12 +155,15 @@ function publicSettingSources(root) {
       maxConcurrentAiRequests: automation.maxConcurrentAiRequests,
       freeTierConfirmed: automation.ai?.freeTierConfirmed,
     },
+    resilience: automation.resilience || null,
+    providerPolicy: automation.providerPolicy || null,
     publication: editorial.publicationPolicy,
     security: {
       automaticApproval: false,
       automaticPublication: false,
       emergencyPause: editorial.publicationPolicy?.emergencyPause,
       adminLoopbackOnly: true,
+      sandboxPublicationEnabled: automation.sandboxPublicationEnabled === true,
     },
   };
 }
@@ -129,10 +206,12 @@ export class AdminDataService {
       },
       automation: {
         paused: automation.paused,
-        nextRunAt: automation.nextRunAt,
+        nextRunAt: automation.paused ? null : automation.nextRunAt,
+        waitingForResume: automation.paused,
         lastRunAt: automation.lastRunAt,
         automaticApproval: false,
         automaticPublication: false,
+        publicationMode: readJson(path.join(this.root, 'editorial/config.json')).publicationPolicy.mode,
       },
       ai: {
         enabled: automation.ai.enabled,
@@ -143,7 +222,10 @@ export class AdminDataService {
       },
       editorialStates: states,
       lastBackup: backups.find((item) => !item.error) || null,
-      recentActivity: events,
+      recentActivity: events.map((event) => ({
+        ...event,
+        actionLabel: ACTION_LABELS[event.action] || event.action,
+      })),
     };
   }
 
@@ -160,8 +242,11 @@ export class AdminDataService {
       .map((topic) => ({
         id: topic.id,
         title: topic.topic,
+        titleTranslation: null,
         category: topic.suggestedCategory,
+        categoryLabel: categoryLabel(topic.suggestedCategory),
         status: topic.status,
+        statusLabel: statusLabel(topic.status),
         priority: topic.priority,
         score: topic.score,
         editorialScore: topic.pulsoEditorial?.score ?? null,
@@ -170,13 +255,23 @@ export class AdminDataService {
         sources: [...new Set(topic.signals.flatMap((signal) => [signal.provider, signal.organization]).filter(Boolean))].slice(0, 4),
         signalCount: topic.signals.length,
         statusReason: topic.statusReason || null,
+        allowedActions: [
+          ...(topic.status === 'new' ? ['select'] : []),
+          ...(!['dismissed'].includes(topic.status) ? ['dismiss'] : []),
+          'reassess',
+        ],
       }))
-      .sort((left, right) => right.lastSeenAt.localeCompare(left.lastSeenAt));
+      .sort((left, right) => (Number(right.editorialScore || right.score || 0) - Number(left.editorialScore || left.score || 0))
+        || right.lastSeenAt.localeCompare(left.lastSeenAt));
+    const sourceTopics = repo.read().topics;
     return {
       ...pageOf(items, query),
       filters: {
         categories: ['tecnologia', 'ia', 'games', 'espaco', 'tendencias'],
-        statuses: [...new Set(repo.read().topics.map((topic) => topic.status))].sort(),
+        statuses: [...new Set(sourceTopics.map((topic) => topic.status))].sort(),
+        origins: [...new Set(sourceTopics.flatMap((topic) => topic.signals
+          .flatMap((signal) => [signal.provider, signal.organization])
+          .filter(Boolean)))].sort(),
       },
       externalFetchBlocked: true,
     };
@@ -189,6 +284,8 @@ export class AdminDataService {
       title: topic.topic,
       category: topic.suggestedCategory,
       status: topic.status,
+      statusLabel: statusLabel(topic.status),
+      categoryLabel: categoryLabel(topic.suggestedCategory),
       reason: topic.statusReason || null,
       score: topic.score,
       assessment: {
@@ -203,6 +300,11 @@ export class AdminDataService {
       history: topic.history,
       duplicateReferences: topic.duplicateReferences || [],
       researchQueries: topic.researchQueries || [],
+      allowedActions: [
+        ...(topic.status === 'new' ? ['select'] : []),
+        ...(topic.status !== 'dismissed' ? ['dismiss'] : []),
+        'reassess',
+      ],
     };
   }
 
@@ -218,7 +320,10 @@ export class AdminDataService {
   }
 
   articlesList(query = {}) {
-    const newsroom = Object.values(new NewsroomRepository(this.root).read().topics);
+    const newsroomRepo = new NewsroomRepository(this.root);
+    const newsroomEngine = new NewsroomEngine(newsroomRepo);
+    const reviewEngine = new ReviewEngine(newsroomRepo);
+    const newsroom = Object.values(newsroomRepo.read().topics);
     const editorial = new EditorialRepository(this.root).list();
     const byEditorial = new Map(newsroom.map((item) => [item.editorialId, item]));
     const search = text(query.q);
@@ -226,21 +331,67 @@ export class AdminDataService {
       .filter((record) => !query.category || record.input.article.category === query.category)
       .filter((record) => !query.state || record.state === query.state)
       .filter((record) => !search || text(record.input.article.title).includes(search) || text(record.input.id).includes(search))
-      .map((record) => ({
-        editorialId: record.input.id,
-        topicId: byEditorial.get(record.input.id)?.id || null,
-        title: record.input.article.title,
-        category: record.input.article.category,
-        state: record.state,
-        validation: record.validation?.valid ?? null,
-        approval: Boolean(record.approval),
-        policyAuthorization: Boolean(record.policyAuthorization),
-        updatedAt: record.history?.at(-1)?.at || record.createdAt,
-      }))
+      .map((record) => {
+        const item = byEditorial.get(record.input.id) || null;
+        let review = null;
+        let quality = null;
+        let eligibility = null;
+        let risk = null;
+        try {
+          if (item?.draft) review = reviewEngine.status(item.id);
+        } catch {}
+        try {
+          if (item?.draft && item.verification) quality = newsroomEngine.quality(item.id);
+        } catch {}
+        try {
+          if (item?.draft) eligibility = evaluatePublicationEligibility(newsroomRepo, item.id);
+        } catch {}
+        try {
+          if (item?.draft && item.dossier && eligibility && quality) {
+            const latestReview = (item.reviews || []).find((entry) => entry.id === review?.latest?.id) || null;
+            risk = classifyEditorialRisk({
+              draft: item.draft,
+              dossier: item.dossier,
+              review: latestReview,
+              eligibility,
+              quality,
+              validation: record.validation,
+            });
+          }
+        } catch {}
+        const blockers = [
+          ...(eligibility?.errors || []).map((entry) => entry.code),
+          ...(risk?.factors || []).filter((entry) => entry.severity === 'high').map((entry) => entry.code),
+        ];
+        return {
+          editorialId: record.input.id,
+          topicId: item?.id || null,
+          title: record.input.article.title,
+          category: record.input.article.category,
+          categoryLabel: categoryLabel(record.input.article.category),
+          state: record.state,
+          stateLabel: statusLabel(record.state),
+          validation: record.validation?.valid ?? null,
+          approval: Boolean(record.approval),
+          policyAuthorization: Boolean(record.policyAuthorization),
+          reviewStatus: review?.latest?.status || null,
+          reviewStatusLabel: review ? statusLabel(review.latest?.status || 'pending') : 'Não iniciada',
+          reviewResult: review?.latest?.result || null,
+          reviewStale: review?.stale ?? true,
+          qualityScore: quality?.score ?? null,
+          evidenceCoverage: quality?.coverage ?? review?.evidenceCoverage?.length ?? null,
+          riskLevel: risk?.level || null,
+          eligibilityStatus: eligibility?.status || null,
+          eligibilityLabel: statusLabel(eligibility?.status),
+          blockers: [...new Set(blockers)],
+          updatedAt: record.history?.at(-1)?.at || record.createdAt,
+        };
+      })
       .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
     return {
       ...pageOf(items, query),
       filters: {states: [...new Set(editorial.map((record) => record.state))].sort()},
+      publicationMode: new EditorialRepository(this.root).config.publicationPolicy.mode,
     };
   }
 
@@ -254,6 +405,16 @@ export class AdminDataService {
       if (item.draft && item.verification) quality = engine.quality(topicId);
     } catch {}
     const review = new ReviewEngine(newsroom).status(topicId);
+    const eligibility = evaluatePublicationEligibility(newsroom, topicId);
+    const latestReview = (item.reviews || []).find((entry) => entry.id === review.latest?.id) || null;
+    const risk = quality ? classifyEditorialRisk({
+      draft: item.draft,
+      dossier: item.dossier,
+      review: latestReview,
+      eligibility,
+      quality,
+      validation: editorial?.validation,
+    }) : null;
     return {
       topicId,
       editorialId: item.editorialId || null,
@@ -267,6 +428,19 @@ export class AdminDataService {
       evidence: item.dossier?.evidence || [],
       claims: item.draft?.claims || [],
       review,
+      reviewStatus: {
+        state: review.latest?.status || 'pending',
+        result: review.latest?.result || null,
+        stale: review.stale,
+        reviewId: review.latest?.id || null,
+        contentHash: review.contentHash,
+      },
+      eligibility,
+      risk,
+      blockers: [...new Set([
+        ...(eligibility.errors || []).map((entry) => entry.code),
+        ...(risk?.factors || []).filter((entry) => entry.severity === 'high').map((entry) => entry.code),
+      ])],
       reviews: item.reviews || [],
       image: item.image || null,
       editorial: editorial ? {
@@ -318,7 +492,8 @@ export class AdminDataService {
     const record = newsroom.get(topicId);
     check(record?.editorialId, 'STATE', 'Registro editorial indisponível para prévia.');
     const target = path.join(this.root, 'reports/evidence/latest/admin-preview');
-    return createPrivatePreview(new EditorialRepository(this.root), record.editorialId, {target});
+    const result = createPrivatePreview(new EditorialRepository(this.root), record.editorialId, {target});
+    return {...result, url: `/api/preview/current/${result.articleHtml.replace(/^site\//, '')}`};
   }
 
   images() {
@@ -362,6 +537,8 @@ export class AdminDataService {
     const search = text(query.q);
     const items = articles
       .filter((article) => !query.category || article.category === query.category)
+      .filter((article) => !query.from || String(article.updatedAt || article.date || '').slice(0, 10) >= query.from)
+      .filter((article) => !query.to || String(article.updatedAt || article.date || '').slice(0, 10) <= query.to)
       .filter((article) => !search || text(article.title).includes(search))
       .map((article) => {
         const record = editorialBySlug.get(article.slug) || null;
@@ -378,6 +555,8 @@ export class AdminDataService {
           image: article.image || null,
         },
         history: record?.history || [],
+        authorizationType: record?.receipt?.authorizationType || (record?.approval ? 'human' : 'unknown'),
+        availability: {local: true, remoteVerified: false},
       };})
       .sort((left, right) => String(right.publishedAt).localeCompare(String(left.publishedAt)));
     return pageOf(items, query);
@@ -386,20 +565,36 @@ export class AdminDataService {
   automation() {
     const orchestrator = new AutomationOrchestrator(this.root, {now: this.now});
     const state = orchestrator.repository.readOrNull();
-    return {
-      status: orchestrator.status(),
-      plan: orchestrator.plan(),
-      jobs: orchestrator.jobs({limit: 100}).map((job) => ({
+    const topics = new NewsroomRepository(this.root).read().topics;
+    const jobs = orchestrator.jobs({limit: 100}).map((job) => {
+      const topic = topics[job.topicId] || null;
+      return {
         id: job.id,
         runId: job.runId,
         topicId: job.topicId,
+        topicTitle: job.topicTitle || topic?.draft?.title || topic?.topic || job.topicId,
         status: job.status,
+        statusLabel: statusLabel(job.status),
         stage: job.stage,
+        stageLabel: statusLabel(job.stage),
         attempts: job.attempts,
+        maxAttempts: job.maxAttempts,
+        attemptsRemaining: Math.max(0, (job.maxAttempts || 1) - (job.attempts || 0)),
+        nextAttemptAt: job.nextAttemptAt || null,
+        failureClass: job.failureClass || null,
+        failureReason: job.error?.message || null,
+        requiresHuman: Boolean(job.requiresHuman),
+        retryable: ['failed', 'blocked', 'deferred'].includes(job.status),
         error: job.error || null,
         steps: state?.steps?.filter((step) => step.jobId === job.id).slice(-20) || [],
         retryHistory: (job.retryHistory || []).slice(-3),
-      })),
+        result: job.result || null,
+      };
+    });
+    return {
+      status: orchestrator.status(),
+      plan: orchestrator.plan(),
+      jobs,
       runs: orchestrator.history({limit: 30}).map((run) => ({
         id: run.id,
         scheduleId: run.scheduleId,
@@ -421,9 +616,56 @@ export class AdminDataService {
         resumeBlocked: true,
         realRunBlocked: true,
         simulationAllowed: true,
+        sandboxRetryAllowed: true,
         reason: 'Retomada real e ações com custo permanecem bloqueadas nesta versão.',
       },
     };
+  }
+
+  retryAutomationJob(jobId, {reason, userId}) {
+    check(typeof reason === 'string' && reason.trim().length >= 5, 'REASON', 'Informe o motivo do reprocessamento.');
+    const orchestrator = new AutomationOrchestrator(this.root, {now: this.now});
+    const state = orchestrator.repository.read();
+    const job = state.jobs.find((entry) => entry.id === jobId);
+    check(job, 'NOT_FOUND', 'Job de automação não encontrado.');
+    check(job.status !== 'running', 'STATE', 'Job em execução não pode ser reenfileirado.');
+    check(['failed', 'blocked', 'deferred'].includes(job.status), 'STATE', 'Somente jobs bloqueados, adiados ou com falha podem ser reenfileirados.');
+    job.retryHistory = [...(job.retryHistory || []), {
+      at: this.now(),
+      priorStatus: job.status,
+      priorError: job.error,
+      reason: `${reason.trim()} [admin:${userId}]`,
+      sandbox: true,
+    }];
+    job.status = 'queued';
+    job.stage = 'retry-queued';
+    job.nextAttemptAt = this.now();
+    job.retryStage = job.failureClass === 'recoverable'
+      ? (job.error?.code === 'RESEARCH_INSUFFICIENT' ? 'research' : 'write')
+      : null;
+    job.requiresHuman = false;
+    job.updatedAt = this.now();
+    orchestrator.repository.save(state);
+    return {jobId, status: job.status, nextAttemptAt: job.nextAttemptAt, sandboxOnly: true};
+  }
+
+  confirmProviderAvailability(provider, {reason, userId}) {
+    check(['groq', 'gemini'].includes(provider), 'PROVIDER', 'Provedor administrativo inválido.');
+    check(typeof reason === 'string' && reason.trim().length >= 5, 'REASON', 'Informe como a disponibilidade foi confirmada.');
+    const orchestrator = new AutomationOrchestrator(this.root, {now: this.now});
+    const state = orchestrator.repository.read();
+    state.providers ||= {};
+    state.providers[provider] = {
+      ...(state.providers[provider] || {}),
+      status: 'healthy',
+      consecutiveFailures: 0,
+      nextProbeAt: null,
+      lastConfirmedAt: this.now(),
+      lastConfirmedBy: userId,
+      confirmationReason: reason.trim(),
+    };
+    orchestrator.repository.save(state);
+    return {provider, status: 'healthy', confirmedAt: state.providers[provider].lastConfirmedAt, externalCallMade: false};
   }
 
   async automationAction(action, {reason, userId}) {
@@ -437,7 +679,7 @@ export class AdminDataService {
     return {restartAuthorized: false, reason: 'Retomada real bloqueada; apenas inspeção e simulação estão disponíveis.'};
   }
 
-  aiUsage() {
+  aiUsage(query = {}) {
     const config = loadOperationalConfig(this.root);
     const paths = operationalPaths(this.root, config);
     let db;
@@ -464,9 +706,15 @@ export class AdminDataService {
           output: row.output_tokens,
           reasoning: row.reasoning_tokens,
           durationMs: row.duration_ms,
-          stage: metadata.stage || metadata.task || metadata.purpose || 'não informado',
+          stage: metadata.stage || (metadata.operation ? `legacy-${metadata.operation}` : 'legacy-unclassified'),
+          runId: metadata.runId || null,
+          jobId: metadata.jobId || null,
         };
-      });
+      }).filter((call) => (!query.from || String(call.at || '').slice(0, 10) >= query.from)
+        && (!query.to || String(call.at || '').slice(0, 10) <= query.to)
+        && (!query.provider || call.provider === query.provider)
+        && (!query.model || call.model === query.model)
+        && (!query.status || call.status === query.status));
       const totals = calls.reduce((total, call) => {
         total.calls++;
         total.reserved += call.reserved || 0;
@@ -481,14 +729,25 @@ export class AdminDataService {
         total.byPeriod[period] = (total.byPeriod[period] || 0) + (call.charged || 0);
         return total;
       }, {calls: 0, incomplete: 0, reserved: 0, actual: 0, charged: 0, input: 0, output: 0, reasoning: 0, byStage: {}, byPeriod: {}});
+      let providerHealth = {};
+      try {
+        providerHealth = new AutomationOrchestrator(this.root, {now: this.now}).repository.readOrNull()?.providers || {};
+      } catch {}
       return {
         available: true,
         providers: [
-          {provider: 'groq', model: 'openai/gpt-oss-120b', role: 'redação', enabled: false, credentialConfigured: Boolean(process.env.GROQ_API_KEY)},
-          {provider: 'gemini', model: 'gemini-3.5-flash-lite', role: 'revisão', enabled: false, credentialConfigured: Boolean(process.env.GEMINI_API_KEY)},
+          {provider: 'groq', model: 'openai/gpt-oss-120b', role: 'redação', enabled: false, credentialConfigured: Boolean(process.env.GROQ_API_KEY), quota: 'desconhecida', health: providerHealth.groq || null},
+          {provider: 'gemini', model: 'gemini-3.5-flash-lite', role: 'revisão', enabled: false, credentialConfigured: Boolean(process.env.GEMINI_API_KEY), quota: 'desconhecida', health: providerHealth.gemini || null},
         ],
         totals,
         recentCalls: calls.slice(0, 50),
+        daily: Object.entries(totals.byPeriod).map(([date, charged]) => ({date, charged})).sort((left, right) => right.date.localeCompare(left.date)),
+        filters: {
+          providers: [...new Set(rows.map((row) => row.provider).filter(Boolean))].sort(),
+          models: [...new Set(rows.map((row) => row.model).filter(Boolean))].sort(),
+          statuses: [...new Set(rows.map((row) => row.status).filter(Boolean))].sort(),
+        },
+        quotaStatement: 'Cotas e renovação não são inferidas quando o provedor não as informa.',
         freeTierClaim: 'não confirmada',
         financialConversion: null,
       };
@@ -509,32 +768,53 @@ export class AdminDataService {
   }
 
   settings() {
+    const radarConfig = readJson(path.join(this.root, 'radar/config.json'));
+    const automationConfig = readJson(path.join(this.root, 'automation/config.json'));
+    const editorialConfig = readJson(path.join(this.root, 'editorial/config.json'));
     return {
       source: 'local',
       ...publicSettingSources(this.root),
       editable: [
-        {key: 'radar.retentionDays', label: 'Retenção do radar', min: 1, max: 365, value: readJson(path.join(this.root, 'radar/config.json')).retentionDays},
-        {key: 'automation.maxArticlesPerDay', label: 'Máximo diário da automação', min: 1, max: 3, value: readJson(path.join(this.root, 'automation/config.json')).maxArticlesPerDay},
-        {key: 'editorial.maxContentAgeHours', label: 'Idade máxima de conteúdo', min: 24, max: 720, value: readJson(path.join(this.root, 'editorial/config.json')).publicationPolicy.limits.maxContentAgeHours},
+        {key: 'radar.retentionDays', type: 'number', unit: 'dias', label: 'Retenção do radar', min: 1, max: 365, value: radarConfig.retentionDays},
+        {key: 'automation.maxArticlesPerDay', type: 'number', unit: 'matérias/dia', label: 'Máximo diário da automação', min: 1, max: 3, value: automationConfig.maxArticlesPerDay},
+        {key: 'editorial.maxContentAgeHours', type: 'number', unit: 'horas', label: 'Idade máxima de conteúdo', min: 24, max: 720, value: editorialConfig.publicationPolicy.limits.maxContentAgeHours},
+        {
+          key: 'editorial.publicationMode',
+          type: 'select',
+          label: 'Modo operacional',
+          value: editorialConfig.publicationPolicy.mode,
+          options: [
+            {value: 'manual', label: 'Manual'},
+            {value: 'assisted', label: 'Assistido'},
+            {value: 'autonomous-controlled', label: 'Autônomo controlado (sandbox)'},
+          ],
+        },
       ],
-      readOnlyReason: 'Apenas os três limites operacionais acima são editáveis. Chaves, credenciais, publicação e bloqueios globais são somente leitura.',
+      readOnlyReason: 'Apenas os limites acima e o modo operacional são editáveis. Chaves, credenciais, publicação real, fallback pago e bloqueios globais são somente leitura.',
     };
   }
 
   updateSetting(key, value, userId) {
     const allowed = {
-      'radar.retentionDays': {file: 'radar/config.json', min: 1, max: 365, apply: (config, number) => { config.retentionDays = number; }},
-      'automation.maxArticlesPerDay': {file: 'automation/config.json', min: 1, max: 3, apply: (config, number) => { config.maxArticlesPerDay = number; }},
-      'editorial.maxContentAgeHours': {file: 'editorial/config.json', min: 24, max: 720, apply: (config, number) => { config.publicationPolicy.limits.maxContentAgeHours = number; }},
+      'radar.retentionDays': {type: 'number', file: 'radar/config.json', min: 1, max: 365, apply: (config, number) => { config.retentionDays = number; }},
+      'automation.maxArticlesPerDay': {type: 'number', file: 'automation/config.json', min: 1, max: 3, apply: (config, number) => { config.maxArticlesPerDay = number; }},
+      'editorial.maxContentAgeHours': {type: 'number', file: 'editorial/config.json', min: 24, max: 720, apply: (config, number) => { config.publicationPolicy.limits.maxContentAgeHours = number; }},
+      'editorial.publicationMode': {type: 'select', file: 'editorial/config.json', options: ['manual', 'assisted', 'autonomous-controlled'], apply: (config, selected) => { config.publicationPolicy.mode = selected; }},
     };
     const rule = allowed[key];
     check(rule, 'SETTING', 'Configuração não editável.');
-    const number = Number(value);
-    check(Number.isInteger(number) && number >= rule.min && number <= rule.max, 'SETTING', `Valor deve ser inteiro entre ${rule.min} e ${rule.max}.`);
+    let normalized;
+    if (rule.type === 'select') {
+      normalized = String(value);
+      check(rule.options.includes(normalized), 'SETTING', 'Opção de configuração inválida.');
+    } else {
+      normalized = Number(value);
+      check(Number.isInteger(normalized) && normalized >= rule.min && normalized <= rule.max, 'SETTING', `Valor deve ser inteiro entre ${rule.min} e ${rule.max}.`);
+    }
     const file = path.join(this.root, rule.file);
     const before = fs.readFileSync(file);
     const config = JSON.parse(before.toString('utf8'));
-    rule.apply(config, number);
+    rule.apply(config, normalized);
     const bytes = jsonBytes(config);
     const lock = path.join(this.root, '.admin-config.lock');
     try {
@@ -556,7 +836,7 @@ export class AdminDataService {
     } finally {
       fs.rmdirSync(lock);
     }
-    return {key, value: number, updatedBy: userId};
+    return {key, value: normalized, updatedBy: userId};
   }
 
 }

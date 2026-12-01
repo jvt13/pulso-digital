@@ -160,6 +160,18 @@ export function createAdminServer({
     }
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) requireCsrf(req, session);
 
+    if (url.pathname.startsWith('/api/preview/current/') && req.method === 'GET') {
+      const relative = decodeURIComponent(url.pathname.slice('/api/preview/current/'.length));
+      check(relative && !relative.includes('\\') && !relative.split('/').some((part) => part === '..' || part.includes('\0')), 'PREVIEW_PATH', 'Caminho de prévia inválido.');
+      const previewRoot = path.resolve(root, 'reports/evidence/latest/admin-preview/site');
+      const file = path.resolve(previewRoot, relative);
+      check(file.startsWith(previewRoot + path.sep), 'PREVIEW_PATH', 'Caminho de prévia fora do escopo.');
+      const stat = fs.lstatSync(file);
+      check(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 2097152, 'PREVIEW_PATH', 'Arquivo de prévia inválido.');
+      res.writeHead(200, {...securityHeaders(), 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Content-Length': stat.size});
+      return res.end(fs.readFileSync(file));
+    }
+
     if (url.pathname === '/api/dashboard' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.dashboard()});
     if (url.pathname === '/api/radar' && req.method === 'GET') {
       return sendJson(res, 200, {ok: true, data: dataService.radarList(Object.fromEntries(url.searchParams))});
@@ -215,20 +227,35 @@ export function createAdminServer({
       return sendJson(res, 200, {ok: true, data: dataService.publications(Object.fromEntries(url.searchParams))});
     }
     if (url.pathname === '/api/automation' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.automation()});
+    const retryJob = /^\/api\/automation\/jobs\/(job-[a-f0-9-]{36})\/retry$/.exec(url.pathname);
+    if (retryJob && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = dataService.retryAutomationJob(retryJob[1], {reason: body.reason, userId: session.user_id});
+      store.audit({userId: session.user_id, action: 'automation-retry', targetType: 'automation-job', targetId: retryJob[1], details: {reason: body.reason}, ipHash: requestIp(req)});
+      return sendJson(res, 200, {ok: true, data: result});
+    }
     if (url.pathname === '/api/automation/actions' && req.method === 'POST') {
       const body = await readBody(req, config.bodyLimitBytes);
       const result = await dataService.automationAction(body.action, {reason: body.reason, userId: session.user_id});
       store.audit({userId: session.user_id, action: `automation-${body.action}`, targetType: 'automation', details: {reason: body.reason || null}, ipHash: requestIp(req)});
       return sendJson(res, 200, {ok: true, data: result});
     }
-    if (url.pathname === '/api/ai' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.aiUsage()});
+    if (url.pathname === '/api/ai' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.aiUsage(Object.fromEntries(url.searchParams))});
+    const providerReset = /^\/api\/ai\/providers\/(groq|gemini)\/confirm$/.exec(url.pathname);
+    if (providerReset && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = dataService.confirmProviderAvailability(providerReset[1], {reason: body.reason, userId: session.user_id});
+      store.audit({userId: session.user_id, action: 'provider-confirm-available', targetType: 'ai-provider', targetId: providerReset[1], details: {reason: body.reason}, ipHash: requestIp(req)});
+      return sendJson(res, 200, {ok: true, data: result});
+    }
     if (url.pathname === '/api/system' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.system()});
     if (url.pathname === '/api/settings' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.settings()});
     if (url.pathname === '/api/settings' && req.method === 'PUT') {
       const body = await readBody(req, config.bodyLimitBytes);
       check(typeof body.key === 'string', 'SETTING', 'Configuração obrigatória.');
+      const previousValue = dataService.settings().editable.find((item) => item.key === body.key)?.value ?? null;
       const result = dataService.updateSetting(body.key, body.value, session.user_id);
-      store.audit({userId: session.user_id, action: 'setting-update', targetType: 'setting', targetId: body.key, details: {value: result.value}, ipHash: requestIp(req)});
+      store.audit({userId: session.user_id, action: 'setting-update', targetType: 'setting', targetId: body.key, details: {previousValue, newValue: result.value}, ipHash: requestIp(req)});
       return sendJson(res, 200, {ok: true, data: {key: result.key, value: result.value}});
     }
     if (url.pathname === '/api/audit' && req.method === 'GET') {

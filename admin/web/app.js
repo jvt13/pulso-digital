@@ -63,6 +63,90 @@ function formatBytes(value) {
   return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
+const labels = {
+  new: 'Nova',
+  queued: 'Na fila',
+  deferred: 'Adiada',
+  dismissed: 'Descartada',
+  imported: 'Importada',
+  validated: 'Validada',
+  approved: 'Aprovada',
+  published: 'Publicada',
+  rejected: 'Rejeitada',
+  failed: 'Falhou',
+  blocked: 'Bloqueada',
+  completed: 'Concluída',
+  running: 'Em execução',
+  pending: 'Pendente',
+  'draft-generated': 'Rascunho gerado',
+  'review-required': 'Revisão necessária',
+  'image-pending': 'Imagem pendente',
+  'ready-to-import': 'Pronta para importar',
+  'awaiting-human-approval': 'Aguardando aprovação humana',
+  'queued-for-human-approval': 'Aguardando aprovação humana',
+  'ready-for-manual-publish': 'Pronta para publicação manual',
+  'simulation-eligible': 'Elegível em simulação',
+  'simulation-human-approval-required': 'Simulação exige aprovação humana',
+  research: 'Pesquisa',
+  write: 'Redação',
+  verify: 'Validação determinística',
+  review: 'Revisão semântica',
+  image: 'Imagem',
+  import: 'Importação editorial',
+  eligibility: 'Elegibilidade',
+  publication: 'Publicação',
+  'publication-policy': 'Política de publicação',
+  'automatic-approval': 'Aprovação automatizada',
+  'editorial-validation': 'Validação editorial',
+  'retry-queued': 'Reenfileirada para sandbox',
+  'published-sandbox': 'Publicada em sandbox',
+  tecnologia: 'Tecnologia',
+  ia: 'Inteligência artificial',
+  games: 'Games',
+  espaco: 'Espaço',
+  tendencias: 'Tendências',
+};
+
+const actionLabels = {
+  login: 'Login realizado',
+  logout: 'Sessão encerrada',
+  'admin-user-created': 'Credencial administrativa criada',
+  'radar-select': 'Pauta selecionada',
+  'radar-dismiss': 'Pauta descartada',
+  'radar-reassess': 'Radar reavaliado',
+  'article-revise': 'Redação revisada',
+  'article-private-preview': 'Prévia privada gerada',
+  'article-verify': 'Validação executada',
+  'automation-pause': 'Automação pausada',
+  'automation-simulate': 'Planejamento simulado',
+  'automation-retry': 'Job reenfileirado em sandbox',
+  'setting-update': 'Configuração atualizada',
+};
+
+function label(value) {
+  if (String(value || '').startsWith('legacy-')) return `Legado: ${String(value).slice(7)}`;
+  return labels[value] || value || 'Indisponível';
+}
+
+function compactIdentifier(value) {
+  const text = String(value || '');
+  return text.length > 36 ? `${text.slice(0, 15)}…${text.slice(-8)}` : text;
+}
+
+function safeUrl(value) {
+  try {
+    const url = new URL(String(value));
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function blockedReasons(item) {
+  const values = item.blockers || item.error?.details?.map?.((entry) => entry.code) || [];
+  return values.length ? values.map((value) => label(value)).join(' · ') : 'Nenhum bloqueio registrado';
+}
+
 function badge(value, label = value) {
   const safe = String(value || 'unknown').toLowerCase().replace(/[^a-z0-9-]/g, '');
   return `<span class="badge ${safe}">${escapeHtml(label || 'Indisponível')}</span>`;
@@ -237,19 +321,19 @@ const views = {
           <div class="panel-head"><h2>Estado operacional</h2>${badge(data.automation.paused ? 'ok' : 'warning', automationText)}</div>
           <dl class="detail-list">
             <dt>Automação</dt><dd>${escapeHtml(automationText)}</dd>
-            <dt>Próxima execução</dt><dd>${formatDate(data.automation.nextRunAt)}</dd>
+            <dt>Próxima execução</dt><dd>${data.automation.waitingForResume ? 'Aguarda retomada manual' : formatDate(data.automation.nextRunAt)}</dd>
             <dt>Última execução</dt><dd>${formatDate(data.automation.lastRunAt)}</dd>
             <dt>IA</dt><dd>${data.ai.enabled ? 'Habilitada' : 'Desativada'} · ${escapeHtml(data.ai.provider)} / ${escapeHtml(data.ai.model)}</dd>
             <dt>Revisão</dt><dd>${escapeHtml(data.ai.reviewProvider)}</dd>
             <dt>Aprovação automática</dt><dd>Bloqueada</dd>
             <dt>Publicação automática</dt><dd>Bloqueada</dd>
-            <dt>Último backup</dt><dd>${data.lastBackup ? `${escapeHtml(data.lastBackup.archive)} · ${formatDate(data.lastBackup.createdAt)}` : 'Nenhum backup local encontrado'}</dd>
+            <dt>Último backup</dt><dd>${data.lastBackup ? `${escapeHtml(compactIdentifier(data.lastBackup.archive))} · ${formatDate(data.lastBackup.createdAt)}` : 'Nenhum backup local encontrado'}</dd>
           </dl>
         </section>
         <section class="panel">
           <div class="panel-head"><h2>Últimas atividades</h2><span class="muted">${formatDate(data.generatedAt)}</span></div>
           <div class="activity-list">${data.recentActivity.length ? data.recentActivity.map((item) => `
-            <div class="activity-item"><strong>${escapeHtml(item.action)}</strong><p>${escapeHtml(item.namespace || item.entityId || 'Sistema')} · ${formatDate(item.at)}</p></div>
+            <div class="activity-item"><strong>${escapeHtml(item.actionLabel || actionLabels[item.action] || item.action)}</strong><p>${escapeHtml(item.namespace || compactIdentifier(item.entityId) || 'Sistema')} · ${formatDate(item.at)}</p></div>
           `).join('') : '<p class="muted">Nenhuma atividade operacional recente.</p>'}</div>
         </section>
       </div>`;
@@ -258,26 +342,30 @@ const views = {
   async radar() {
     const query = state.queries.radar || {};
     const {data} = await api(`/api/radar?${new URLSearchParams(query)}`);
+    const actions = (item) => (item.allowedActions || []).map((name) => {
+      if (name === 'select') return `<button class="secondary compact" data-action="radar-select" data-id="${item.id}">Selecionar</button>`;
+      if (name === 'dismiss') return `<button class="ghost compact" data-action="radar-dismiss" data-id="${item.id}">Descartar</button>`;
+      return `<button class="ghost compact" data-action="radar-reassess" data-id="${item.id}">Reavaliar</button>`;
+    }).join('');
     root.innerHTML = `
       <div class="page-head"><div><p>Pautas lidas do radar existente. Consultas externas continuam bloqueadas.</p></div><span class="badge warning">Coleta externa bloqueada</span></div>
       <form class="toolbar" data-form="radar-filter">
         <input type="search" name="q" placeholder="Pesquisar título ou ID" value="${escapeHtml(query.q || '')}">
-        <select name="category"><option value="">Todas as editorias</option>${data.filters.categories.map((item) => `<option ${query.category === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
-        <select name="status"><option value="">Todos os estados</option>${data.filters.statuses.map((item) => `<option ${query.status === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
-        <input name="source" placeholder="Origem" value="${escapeHtml(query.source || '')}">
+        <select name="category"><option value="">Todas as editorias</option>${data.filters.categories.map((item) => `<option value="${escapeHtml(item)}" ${query.category === item ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join('')}</select>
+        <select name="status"><option value="">Todos os estados</option>${data.filters.statuses.map((item) => `<option value="${escapeHtml(item)}" ${query.status === item ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join('')}</select>
+        <select name="source"><option value="">Todas as origens</option>${(data.filters.origins || []).map((item) => `<option value="${escapeHtml(item)}" ${query.source === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
+        <input type="date" name="from" value="${escapeHtml(query.from || '')}" aria-label="Data inicial">
+        <input type="date" name="to" value="${escapeHtml(query.to || '')}" aria-label="Data final">
         <button class="primary compact" type="submit">Filtrar</button>
       </form>
       ${data.items.length ? `<div class="table-wrap"><table><thead><tr><th>Pauta</th><th>Editoria</th><th>Score</th><th>Status</th><th>Última observação</th><th>Ações</th></tr></thead><tbody>
         ${data.items.map((item) => `<tr class="clickable-row" data-action="radar-detail" data-id="${item.id}">
           <td><strong>${escapeHtml(item.title)}</strong><br><span class="muted">${escapeHtml(item.sources.join(' · ') || item.id)}</span></td>
-          <td>${escapeHtml(item.category || '—')}</td>
+          <td>${escapeHtml(item.categoryLabel || label(item.category))}</td>
           <td>${escapeHtml(item.editorialScore ?? item.score ?? '—')}</td>
-          <td>${badge(item.status)}</td>
+          <td>${badge(item.status, item.statusLabel || label(item.status))}</td>
           <td>${formatDate(item.lastSeenAt)}</td>
-          <td><div class="table-actions">
-            <button class="secondary compact" data-action="radar-select" data-id="${item.id}">Selecionar</button>
-            <button class="ghost compact" data-action="radar-dismiss" data-id="${item.id}">Descartar</button>
-          </div></td>
+          <td><div class="table-actions">${actions(item)}</div></td>
         </tr>`).join('')}</tbody></table></div>${pager(data, 'radar-page')}` : empty('Nenhuma pauta atende aos filtros.')}`;
   },
 
@@ -285,41 +373,51 @@ const views = {
     const query = state.queries.articles || {};
     const {data} = await api(`/api/articles?${new URLSearchParams(query)}`);
     root.innerHTML = `
-      <div class="page-head"><div><p>Matérias em preparação e registros do motor editorial existente.</p></div><span class="badge warning">Aprovação humana obrigatória</span></div>
+      <div class="page-head"><div><p>Matérias em preparação e registros do motor editorial existente.</p></div><span class="badge warning">${escapeHtml(label(data.publicationMode || 'manual'))} · aprovação rastreada</span></div>
       <form class="toolbar" data-form="article-filter">
         <input type="search" name="q" placeholder="Pesquisar título ou ID" value="${escapeHtml(query.q || '')}">
         <select name="state"><option value="">Todos os estados</option>${data.filters.states.map((item) => `<option ${query.state === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
         <select name="category"><option value="">Todas as editorias</option>${['tecnologia','ia','games','espaco','tendencias'].map((item) => `<option ${query.category === item ? 'selected' : ''}>${item}</option>`).join('')}</select>
         <button class="primary compact" type="submit">Filtrar</button>
       </form>
-      ${data.items.length ? `<div class="table-wrap"><table><thead><tr><th>Título</th><th>Editoria</th><th>Estado</th><th>Validação</th><th>Revisão</th><th>Atualização</th></tr></thead><tbody>
+      ${data.items.length ? `<div class="table-wrap"><table><thead><tr><th>Título</th><th>Editoria</th><th>Estado</th><th>Qualidade</th><th>Revisão</th><th>Risco</th><th>Elegibilidade</th><th>Atualização</th></tr></thead><tbody>
         ${data.items.map((item) => `<tr class="clickable-row" data-action="article-detail" data-id="${item.topicId || item.editorialId}">
-          <td><strong>${escapeHtml(item.title)}</strong><br><span class="muted">${escapeHtml(item.editorialId || '')}</span></td>
-          <td>${escapeHtml(item.category)}</td><td>${badge(item.state)}</td>
-          <td>${item.validation === null ? '—' : item.validation ? 'Aprovada' : 'Bloqueada'}</td>
-          <td>${item.approval ? 'Humana' : item.policyAuthorization ? 'Política isolada' : 'Pendente'}</td>
+          <td><strong>${escapeHtml(item.title)}</strong><br><span class="muted">${escapeHtml(compactIdentifier(item.editorialId))}</span>${(item.blockers || []).length ? `<br><span class="muted">${escapeHtml(item.blockers.slice(0, 3).join(' · '))}</span>` : ''}</td>
+          <td>${escapeHtml(item.categoryLabel || label(item.category))}</td>
+          <td>${badge(item.state, item.stateLabel || label(item.state))}</td>
+          <td>${item.qualityScore == null ? '—' : `${escapeHtml(item.qualityScore)}<br><span class="muted">${escapeHtml(item.evidenceCoverage ?? '—')}% cobertura</span>`}</td>
+          <td>${badge(item.reviewResult || item.reviewStatus || 'pending', item.reviewStatusLabel ? `${item.reviewStatusLabel}${item.reviewResult ? ` · ${item.reviewResult}` : ''}` : label(item.reviewStatus || 'pending'))}<br><span class="muted">${item.reviewStale ? 'Revisão desatualizada' : 'Vinculada ao conteúdo atual'}</span></td>
+          <td>${badge(item.riskLevel || 'unknown', label(item.riskLevel || 'unknown'))}</td>
+          <td>${escapeHtml(item.eligibilityLabel || label(item.eligibilityStatus))}<br><span class="muted">${item.approval ? 'Aprovação humana' : item.policyAuthorization ? 'Política isolada' : 'Sem aprovação final'}</span></td>
           <td>${formatDate(item.updatedAt)}</td>
         </tr>`).join('')}</tbody></table></div>${pager(data, 'articles-page')}` : empty('Nenhuma matéria em preparação.')}`;
   },
 
   async images() {
     const {data} = await api('/api/images');
+    const groups = Object.values(data.reduce((result, image) => {
+      const key = image.topicId || image.articleTitle;
+      result[key] ||= {topicId: image.topicId, title: image.articleTitle, status: image.status, rights: image.rights, variants: []};
+      result[key].variants.push(image);
+      return result;
+    }, {}));
     root.innerHTML = `<div class="page-head"><div><p>Assets privados associados ao acervo editorial. Caminhos internos não são expostos.</p></div><span class="badge">${data.length} assets</span></div>
-      ${data.length ? `<div class="image-grid">${data.map((image) => `<article class="image-card">
+      ${groups.length ? `<div class="image-grid">${groups.map((group) => { const image = group.variants[0]; const rightsApproved = Boolean(group.rights?.license && group.rights?.authorizationBasis && group.rights?.credit); return `<article class="image-card ${group.status === 'image-pending' ? 'pending' : ''}">
         <img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.rights?.alt || image.articleTitle)}" loading="lazy">
-        <div class="image-card-body"><h3>${escapeHtml(image.articleTitle)}</h3><p>${escapeHtml(image.name)} · ${formatBytes(image.bytes)}</p>
-        ${badge(image.status)} ${image.rights ? '<span class="badge ok">Direitos registrados</span>' : '<span class="badge warning">Direitos indisponíveis</span>'}
-        <p>${escapeHtml(image.rights?.caption || image.rights?.alt || 'Manifesto não associado')}</p></div>
-      </article>`).join('')}</div>` : empty('Nenhuma imagem operacional encontrada.')}`;
+        <div class="image-card-body"><h3>${escapeHtml(group.title)}</h3><p>${group.variants.length} variante(s) · ${formatBytes(group.variants.reduce((total, item) => total + Number(item.bytes || 0), 0))}</p>
+        ${badge(group.status, label(group.status))} ${rightsApproved ? '<span class="badge ok">Direitos documentados</span>' : '<span class="badge warning">Direitos requerem revisão</span>'}
+        <p>${escapeHtml(group.rights?.caption || group.rights?.alt || 'Manifesto não associado')}</p>
+        <details><summary>Variantes e créditos</summary><dl class="detail-list"><dt>Origem</dt><dd>${escapeHtml(group.rights?.rightsType || group.rights?.sourceUrl || 'Não informada')}</dd><dt>Licença</dt><dd>${escapeHtml(group.rights?.license || 'Não registrada')}</dd><dt>Crédito</dt><dd>${escapeHtml(group.rights?.credit || 'Não registrado')}</dd>${group.variants.map((variant) => `<dt>${escapeHtml(variant.name)}</dt><dd>${escapeHtml(variant.mediaType)} · ${formatBytes(variant.bytes)}</dd>`).join('')}</dl></details></div>
+      </article>`; }).join('')}</div>` : empty('Nenhuma imagem operacional encontrada.')}`;
   },
 
   async publications() {
     const query = state.queries.publications || {};
     const {data} = await api(`/api/publications?${new URLSearchParams(query)}`);
     root.innerHTML = `<div class="page-head"><div><p>Catálogo publicado existente. Nenhuma alteração real será feita por esta interface.</p></div><span class="badge warning">Somente leitura</span></div>
-      <form class="toolbar" data-form="publication-filter"><input type="search" name="q" value="${escapeHtml(query.q || '')}" placeholder="Pesquisar título"><button class="primary compact" type="submit">Filtrar</button></form>
-      ${data.items.length ? `<div class="table-wrap"><table><thead><tr><th>Título</th><th>Editoria</th><th>Publicação</th><th>Canonical</th><th>Estado</th></tr></thead><tbody>
-        ${data.items.map((item) => `<tr><td><strong>${escapeHtml(item.title)}</strong><br><span class="muted">${escapeHtml(item.slug)}</span></td><td>${escapeHtml(item.category)}</td><td>${formatDate(item.publishedAt)}</td><td><span class="code-inline">${escapeHtml(item.seo.canonical)}</span></td><td>${badge(item.state)}</td></tr>`).join('')}
+      <form class="toolbar" data-form="publication-filter"><input type="search" name="q" value="${escapeHtml(query.q || '')}" placeholder="Pesquisar título"><select name="category"><option value="">Todas as editorias</option>${['tecnologia','ia','games','espaco','tendencias'].map((item) => `<option value="${item}" ${query.category === item ? 'selected' : ''}>${label(item)}</option>`).join('')}</select><input type="date" name="from" value="${escapeHtml(query.from || '')}" aria-label="Data inicial"><input type="date" name="to" value="${escapeHtml(query.to || '')}" aria-label="Data final"><button class="primary compact" type="submit">Filtrar</button></form>
+      ${data.items.length ? `<div class="table-wrap"><table><thead><tr><th>Título</th><th>Editoria</th><th>Publicação</th><th>Origem</th><th>Disponibilidade</th><th>Link</th><th>Estado</th></tr></thead><tbody>
+        ${data.items.map((item) => `<tr><td><strong>${escapeHtml(item.title)}</strong><br><span class="muted">${escapeHtml(item.slug)}</span></td><td>${escapeHtml(label(item.category))}</td><td>${formatDate(item.publishedAt)}</td><td>${escapeHtml(item.authorizationType === 'policy-automated' ? 'Automatizada em sandbox' : item.authorizationType === 'human' ? 'Manual' : 'Não comprovada')}</td><td>Local registrada<br><span class="muted">Remoto não verificado</span></td><td><a href="${escapeHtml(item.seo.canonical)}" target="_blank" rel="noopener noreferrer">Abrir matéria</a></td><td>${badge(item.state, label(item.state))}</td></tr>`).join('')}
       </tbody></table></div>${pager(data, 'publications-page')}` : empty('Nenhuma publicação encontrada.')}`;
   },
 
@@ -330,36 +428,46 @@ const views = {
       <div class="page-head"><div><p>Controle integrado ao orquestrador. Ações reais e com custo permanecem bloqueadas.</p></div>
         <div class="table-actions"><button class="secondary compact" data-action="automation-plan">Simular planejamento</button><button class="danger compact" data-action="automation-pause" ${status.paused ? 'disabled' : ''}>Pausar automação</button></div>
       </div>
-      <section class="cards-grid">${metric('Estado', status.paused ? 'Pausada' : 'Não pausada', 'Controle explícito')}${metric('Próxima execução', formatDate(status.nextRunAt, false), 'Planejamento persistido')}${metric('Jobs abertos', status.jobs.open, 'Fila atual')}${metric('Falhas', status.jobs.failed, 'Histórico', status.jobs.failed ? 'alert' : 'good')}${metric('Bloqueios', status.jobs.blocked, 'Intervenção necessária', status.jobs.blocked ? 'alert' : 'good')}</section>
+      <section class="cards-grid">${metric('Estado', status.paused ? 'Pausada' : 'Não pausada', 'Controle explícito')}${metric('Próxima execução', status.paused ? 'Aguarda retomada' : formatDate(status.nextRunAt), 'Horário local do operador')}${metric('Jobs abertos', status.jobs.open, 'Fila atual')}${metric('Falhas', status.jobs.failed, 'Histórico', status.jobs.failed ? 'alert' : 'good')}${metric('Bloqueios', status.jobs.blocked, 'Intervenção necessária', status.jobs.blocked ? 'alert' : 'good')}</section>
       <div class="split-grid">
         <section class="panel"><div class="panel-head"><h2>Agendamentos</h2></div><div class="table-wrap"><table><thead><tr><th>Atividade</th><th>Próxima</th><th>Última</th><th>Resultado</th></tr></thead><tbody>
-          ${status.schedules.map((schedule) => `<tr><td>${escapeHtml(schedule.activity)}</td><td>${formatDate(schedule.nextRunAt)}</td><td>${formatDate(schedule.lastRunAt)}</td><td>${badge(schedule.lastStatus || 'pending')}</td></tr>`).join('')}
+          ${status.schedules.map((schedule) => `<tr><td>${escapeHtml(label(schedule.activity))}</td><td>${status.paused ? 'Aguarda retomada' : formatDate(schedule.nextRunAt)}</td><td>${formatDate(schedule.lastRunAt)}</td><td>${badge(schedule.lastStatus || 'pending', label(schedule.lastStatus || 'pending'))}</td></tr>`).join('')}
         </tbody></table></div></section>
         <section class="panel"><div class="panel-head"><h2>Limites</h2></div><dl class="detail-list"><dt>Matérias/dia</dt><dd>${status.limits.maxArticlesPerDay}</dd><dt>Tokens/dia</dt><dd>${formatNumber(status.limits.maxDailyTokens)}</dd><dt>Gasto mensal</dt><dd>US$ ${status.limits.maxMonthlySpendUsd}</dd><dt>Chamadas simultâneas</dt><dd>${status.limits.maxConcurrentAiRequests}</dd><dt>Retomada real</dt><dd>Bloqueada nesta versão</dd></dl><div class="notice">${escapeHtml(data.controls.reason)}</div></section>
       </div>
-      <section class="panel"><div class="panel-head"><h2>Jobs recentes</h2></div>${data.jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Job</th><th>Pauta</th><th>Etapa</th><th>Status</th><th>Erro</th></tr></thead><tbody>
-        ${data.jobs.slice(0, 50).map((job) => `<tr class="clickable-row" data-action="automation-job" data-id="${escapeHtml(job.id)}"><td>${escapeHtml(job.id)}</td><td>${escapeHtml(job.topicId || '—')}</td><td>${escapeHtml(job.stage || '—')}</td><td>${badge(job.status)}</td><td>${escapeHtml(job.error?.message || '—')}</td></tr>`).join('')}
+      <section class="panel"><div class="panel-head"><h2>Jobs recentes</h2><span class="muted">Títulos, tentativas e recuperação em sandbox</span></div>${data.jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Pauta</th><th>Etapa</th><th>Status</th><th>Tentativas</th><th>Próxima tentativa</th><th>Motivo</th><th>Ações</th></tr></thead><tbody>
+        ${data.jobs.slice(0, 50).map((job) => `<tr class="clickable-row" data-action="automation-job" data-id="${escapeHtml(job.id)}"><td><strong>${escapeHtml(job.topicTitle || compactIdentifier(job.topicId))}</strong><br><span class="muted">${escapeHtml(compactIdentifier(job.id))}</span></td><td>${escapeHtml(job.stageLabel || label(job.stage))}</td><td>${badge(job.status, job.statusLabel || label(job.status))}</td><td>${escapeHtml(job.attempts ?? 0)} / ${escapeHtml(job.maxAttempts ?? '—')} <span class="muted">(${escapeHtml(job.attemptsRemaining ?? '—')} restantes)</span></td><td>${formatDate(job.nextAttemptAt)}</td><td>${escapeHtml(job.failureReason || '—')}</td><td>${job.retryable ? `<button class="secondary compact" data-action="automation-retry" data-id="${escapeHtml(job.id)}">Reprocessar em sandbox</button>` : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Nenhum job registrado.</p>'}</section>
       <section class="panel"><div class="panel-head"><h2>Eventos recentes</h2></div><div class="event-list">${data.events.slice(0, 30).map((event) => `<div class="event-item"><span class="event-meta">${formatDate(event.at)} · ${escapeHtml(event.type)} · ${escapeHtml(event.severity)}</span><p>${escapeHtml(event.message)}</p></div>`).join('') || '<p class="muted">Sem eventos.</p>'}</div></section>`;
   },
 
   async ai() {
-    const {data} = await api('/api/ai');
+    const query = state.queries.ai || {};
+    const {data} = await api(`/api/ai?${new URLSearchParams(query)}`);
     if (!data.available) {
       root.innerHTML = `<div class="notice danger">Consumo de IA indisponível: ${escapeHtml(data.reason)}</div>`;
       return;
     }
     root.innerHTML = `
       <div class="page-head"><div><p>Consumo existente no banco operacional. Nenhuma chamada real é executada por esta interface.</p></div><span class="badge warning">Cota gratuita: ${escapeHtml(data.freeTierClaim)}</span></div>
+      <form class="toolbar" data-form="ai-filter">
+        <input type="date" name="from" value="${escapeHtml(query.from || '')}" aria-label="Data inicial">
+        <input type="date" name="to" value="${escapeHtml(query.to || '')}" aria-label="Data final">
+        <select name="provider"><option value="">Todos os provedores</option>${(data.filters?.providers || []).map((item) => `<option value="${escapeHtml(item)}" ${query.provider === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
+        <select name="model"><option value="">Todos os modelos</option>${(data.filters?.models || []).map((item) => `<option value="${escapeHtml(item)}" ${query.model === item ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>
+        <select name="status"><option value="">Todos os estados</option>${(data.filters?.statuses || []).map((item) => `<option value="${escapeHtml(item)}" ${query.status === item ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join('')}</select>
+        <button class="primary compact" type="submit">Filtrar</button>
+      </form>
       <section class="cards-grid">${metric('Chamadas', data.totals.calls, 'Histórico')}${metric('Incompletas', data.totals.incomplete, 'Requerem análise', data.totals.incomplete ? 'alert' : 'good')}${metric('Reservados', data.totals.reserved, 'Estimativa')}${metric('Reais', data.totals.actual, 'Tokens medidos')}${metric('Contabilizados', data.totals.charged, 'Cobrança lógica')}</section>
       <div class="split-grid">
-        <section class="panel"><div class="panel-head"><h2>Provedores</h2></div><div class="table-wrap"><table><thead><tr><th>Provedor</th><th>Modelo</th><th>Função</th><th>Habilitado</th><th>Credencial</th></tr></thead><tbody>
-          ${data.providers.map((item) => `<tr><td>${escapeHtml(item.provider)}</td><td>${escapeHtml(item.model)}</td><td>${escapeHtml(item.role)}</td><td>${badge(item.enabled ? 'ok' : 'warning', item.enabled ? 'Sim' : 'Não')}</td><td>${item.credentialConfigured ? 'Configurada' : 'Ausente'}</td></tr>`).join('')}
-        </tbody></table></div><div class="notice info">Tokens não são convertidos em dinheiro sem tabela de preços validada.</div></section>
+        <section class="panel"><div class="panel-head"><h2>Provedores</h2></div><div class="table-wrap"><table><thead><tr><th>Provedor</th><th>Modelo</th><th>Função</th><th>Habilitado</th><th>Credencial</th><th>Cota</th><th>Proteção</th><th>Ação</th></tr></thead><tbody>
+          ${data.providers.map((item) => `<tr><td>${escapeHtml(item.provider)}</td><td>${escapeHtml(item.model)}</td><td>${escapeHtml(item.role)}</td><td>${badge(item.enabled ? 'ok' : 'warning', item.enabled ? 'Sim' : 'Não')}</td><td>${item.credentialConfigured ? 'Configurada' : 'Ausente'}</td><td>${escapeHtml(item.quota || 'Desconhecida')}</td><td>${escapeHtml(item.health?.status || 'Não acionada')}</td><td>${item.health ? `<button class="secondary compact" data-action="provider-confirm" data-id="${escapeHtml(item.provider)}">Confirmar disponibilidade</button>` : '—'}</td></tr>`).join('')}
+        </tbody></table></div><div class="notice info">${escapeHtml(data.quotaStatement)} Tokens não são convertidos em dinheiro sem tabela de preços validada.</div></section>
         <section class="panel"><div class="panel-head"><h2>Distribuição</h2></div><h3>Por etapa</h3><dl class="detail-list">${Object.entries(data.totals.byStage).map(([stage, tokens]) => `<dt>${escapeHtml(stage)}</dt><dd>${formatNumber(tokens)} tokens contabilizados</dd>`).join('') || '<dt>Etapas</dt><dd>Não informadas nos registros existentes</dd>'}</dl><h3>Por período</h3><dl class="detail-list">${Object.entries(data.totals.byPeriod || {}).map(([period, tokens]) => `<dt>${escapeHtml(period)}</dt><dd>${formatNumber(tokens)} tokens contabilizados</dd>`).join('') || '<dt>Período</dt><dd>Indisponível</dd>'}</dl></section>
       </div>
-      <section class="panel"><div class="panel-head"><h2>Chamadas recentes</h2></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Provedor</th><th>Modelo</th><th>Status</th><th>Erro</th><th>Entrada</th><th>Saída</th><th>Raciocínio</th><th>Contabilizado</th></tr></thead><tbody>
-        ${data.recentCalls.map((call) => `<tr><td>${formatDate(call.at)}</td><td>${escapeHtml(call.provider)}</td><td>${escapeHtml(call.model)}</td><td>${badge(call.status)}</td><td>${escapeHtml(call.errorCode || '—')}</td><td>${formatNumber(call.input)}</td><td>${formatNumber(call.output)}</td><td>${formatNumber(call.reasoning)}</td><td>${formatNumber(call.charged)}</td></tr>`).join('')}
+      <section class="panel"><div class="panel-head"><h2>Consumo diário</h2></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Tokens contabilizados</th></tr></thead><tbody>${(data.daily || []).map((item) => `<tr><td>${escapeHtml(item.date)}</td><td>${formatNumber(item.charged)}</td></tr>`).join('') || '<tr><td colspan="2">Sem consumo no filtro.</td></tr>'}</tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Chamadas recentes</h2></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Provedor</th><th>Modelo</th><th>Etapa</th><th>Job</th><th>Status</th><th>Erro</th><th>Reservado</th><th>Medido</th><th>Contabilizado</th></tr></thead><tbody>
+        ${data.recentCalls.map((call) => `<tr><td>${formatDate(call.at)}</td><td>${escapeHtml(call.provider)}</td><td>${escapeHtml(call.model)}</td><td>${escapeHtml(label(call.stage))}</td><td>${escapeHtml(compactIdentifier(call.jobId) || '—')}</td><td>${badge(call.status, label(call.status))}</td><td>${escapeHtml(label(call.errorCode || '—'))}</td><td>${formatNumber(call.reserved)}</td><td>${formatNumber(call.actual)}</td><td>${formatNumber(call.charged)}</td></tr>`).join('')}
       </tbody></table></div></section>`;
   },
 
@@ -374,7 +482,7 @@ const views = {
       <div class="page-head"><div><p>Dados do ambiente local. Eles não representam a VPS de produção.</p></div><span class="badge warning">LOCAL · NÃO PRODUÇÃO</span></div>
       <section class="cards-grid">${metric('Versão', data.currentVersion, 'Execução local')}${metric('Schema', health.storage.schemaVersion, 'Operacional')}${metric('Banco', formatBytes(health.storage.databaseBytes), 'SQLCipher')}${metric('Snapshots', formatBytes(health.storage.snapshotBytes), 'Armazenamento local')}${metric('Saúde', health.evaluation.status, 'Avaliação conservadora', health.evaluation.status === 'critical' ? 'alert' : health.evaluation.status === 'ok' ? 'good' : '')}</section>
       <div class="split-grid">
-        <section class="panel"><div class="panel-head"><h2>Recursos</h2></div><dl class="detail-list"><dt>Host local</dt><dd>${escapeHtml(health.host)}</dd><dt>Disco livre</dt><dd>${formatBytes(health.disk.freeBytes)} (${health.disk.freePercent}%)</dd><dt>Memória disponível</dt><dd>${formatBytes(health.memory.availableBytes)}</dd><dt>Swap</dt><dd>${health.memory.swapTotalBytes ? formatBytes(health.memory.swapTotalBytes) : 'Ausente'}</dd><dt>Serviço</dt><dd>${health.service.active == null ? 'Indisponível neste SO' : health.service.active ? 'Ativo' : 'Inativo'}</dd><dt>Certificado</dt><dd>${health.certificate.configured ? `${health.certificate.daysRemaining} dias` : 'Não reconhecido localmente'}</dd></dl></section>
+        <section class="panel"><div class="panel-head"><h2>Recursos</h2></div><dl class="detail-list"><dt>Host local</dt><dd>${escapeHtml(health.host)}</dd><dt>Disco livre</dt><dd>${formatBytes(health.disk.freeBytes)} (${health.disk.freePercent}%)</dd><dt>Memória disponível</dt><dd>${health.memory.totalBytes > 0 ? formatBytes(health.memory.availableBytes) : 'Informação indisponível'}</dd><dt>Swap / paginação</dt><dd>${health.memory.swapState === 'not-applicable' ? 'Não aplicável neste SO' : health.memory.swapState === 'unavailable' ? 'Coleta indisponível' : health.memory.swapTotalBytes ? formatBytes(health.memory.swapTotalBytes) : 'Ausente'}</dd><dt>Serviço</dt><dd>${health.service.active == null ? 'Não aplicável ou indisponível neste SO' : health.service.active ? 'Ativo' : 'Inativo'}</dd><dt>Certificado</dt><dd>${health.certificate.configured ? `${health.certificate.daysRemaining} dias` : 'Não configurado no ambiente local'}</dd></dl></section>
         <section class="panel"><div class="panel-head"><h2>Alertas</h2></div>${health.evaluation.findings.length ? health.evaluation.findings.map((item) => `<div class="notice ${item.severity === 'critical' ? 'danger' : ''}"><strong>${escapeHtml(item.code)}</strong><br>${escapeHtml(item.message)}</div>`).join('') : '<p class="muted">Nenhum alerta.</p>'}</section>
       </div>
       <section class="panel"><div class="panel-head"><h2>Backup local</h2></div><dl class="detail-list"><dt>Último arquivo</dt><dd>${escapeHtml(health.backup.latestArchive || 'Nenhum')}</dd><dt>Criado em</dt><dd>${formatDate(health.backup.latestCreatedAt)}</dd><dt>Idade</dt><dd>${health.backup.ageHours == null ? 'Indisponível' : `${health.backup.ageHours} h`}</dd><dt>Cópia externa</dt><dd>${health.backup.offsiteConfirmed ? 'Confirmada' : 'Não confirmada'}</dd></dl><div class="notice info">Esta central é consultiva para backups e não executa restauração sobre o banco ativo.</div></section>`;
@@ -384,34 +492,42 @@ const views = {
     const {data} = await api('/api/settings');
     root.innerHTML = `
       <div class="page-head"><div><p>${escapeHtml(data.readOnlyReason)}</p></div><span class="badge warning">Alterações auditadas</span></div>
-      <section class="panel"><div class="panel-head"><h2>Limites editáveis</h2></div><div class="form-grid">
-        ${data.editable.map((item) => `<form class="panel" data-form="setting" data-key="${escapeHtml(item.key)}"><h3>${escapeHtml(item.label)}</h3><p class="muted">${escapeHtml(item.key)} · intervalo ${item.min}–${item.max}</p><input type="number" name="value" min="${item.min}" max="${item.max}" value="${item.value}" required><button class="primary compact" type="submit">Salvar com auditoria</button></form>`).join('')}
+      <section class="panel"><div class="panel-head"><h2>Configurações autorizadas</h2></div><div class="form-grid">
+        ${data.editable.map((item) => `<form class="panel" data-form="setting" data-key="${escapeHtml(item.key)}"><h3>${escapeHtml(item.label)}</h3><p class="muted">${escapeHtml(item.key)}${item.type === 'number' ? ` · ${escapeHtml(item.unit || '')} · intervalo ${item.min}–${item.max}` : ' · mudança autenticada e auditada'}</p>${item.type === 'select' ? `<select name="value">${item.options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === item.value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select>` : `<input type="number" name="value" min="${item.min}" max="${item.max}" value="${item.value}" required>`}<button class="primary compact" type="submit">Salvar com auditoria</button></form>`).join('')}
       </div></section>
       <div class="split-grid">
-        <section class="panel"><div class="panel-head"><h2>Radar e pesquisa</h2></div><pre class="code-block">${escapeHtml(JSON.stringify({radar: data.radar, research: data.research}, null, 2))}</pre></section>
-        <section class="panel"><div class="panel-head"><h2>Segurança e publicação</h2></div><pre class="code-block">${escapeHtml(JSON.stringify({publication: data.publication, security: data.security}, null, 2))}</pre></section>
+        <section class="panel"><div class="panel-head"><h2>Radar e pesquisa</h2></div><dl class="detail-list"><dt>Retenção do radar</dt><dd>${escapeHtml(data.radar.retentionDays)} dias</dd><dt>Versão de classificação</dt><dd>${escapeHtml(data.radar.classificationVersion || '—')}</dd><dt>Fontes cadastradas</dt><dd>${escapeHtml(data.radar.sourceCount ?? '—')}</dd><dt>Fontes por pauta</dt><dd>${escapeHtml(data.research.maxSourcesPerTopic)}</dd><dt>Hosts permitidos</dt><dd>${escapeHtml(data.research.allowedHostCount)}</dd><dt>Cache de pesquisa</dt><dd>${formatDate(data.research.cacheTtlMs ? new Date(Date.now() + data.research.cacheTtlMs).toISOString() : null)}</dd></dl></section>
+        <section class="panel"><div class="panel-head"><h2>Segurança e publicação</h2></div><dl class="detail-list"><dt>Modo</dt><dd>${escapeHtml(label(data.publication?.mode))}</dd><dt>Simulação isolada</dt><dd>${data.publication?.autonomousSimulationOnly ? 'Obrigatória' : 'Não configurada'}</dd><dt>Publicação sandbox</dt><dd>${data.security?.sandboxPublicationEnabled ? 'Habilitada somente na cópia isolada' : 'Bloqueada'}</dd><dt>Pausa emergencial</dt><dd>${data.publication?.emergencyPause ? 'Ativa' : 'Inativa'}</dd><dt>Aprovação automática real</dt><dd>${data.security?.automaticApproval ? 'Habilitada' : 'Bloqueada'}</dd><dt>Publicação automática real</dt><dd>${data.security?.automaticPublication ? 'Habilitada' : 'Bloqueada'}</dd><dt>Painel</dt><dd>${data.security?.adminLoopbackOnly ? 'Somente loopback' : 'Revisar exposição'}</dd></dl></section>
       </div>
-      <section class="panel"><div class="panel-head"><h2>Redação, revisão e IA</h2></div><pre class="code-block">${escapeHtml(JSON.stringify({writing: data.writing, review: data.review, images: data.images, aiLimits: data.aiLimits, schedules: data.schedules}, null, 2))}</pre></section>`;
+      <section class="panel"><div class="panel-head"><h2>Redação, revisão e IA</h2></div><dl class="detail-list"><dt>Redator</dt><dd>${escapeHtml(data.writing?.provider || '—')} / ${escapeHtml(data.writing?.model || '—')}</dd><dt>Revisor</dt><dd>${escapeHtml(data.review?.provider || '—')} / ${escapeHtml(data.review?.model || '—')}</dd><dt>Tokens/dia</dt><dd>${formatNumber(data.aiLimits?.maxDailyTokens)}</dd><dt>Gasto mensal</dt><dd>US$ ${escapeHtml(data.aiLimits?.maxMonthlySpendUsd ?? '—')}</dd><dt>Chamadas simultâneas</dt><dd>${escapeHtml(data.aiLimits?.maxConcurrentAiRequests ?? '—')}</dd><dt>Fallback pago</dt><dd>${data.providerPolicy?.automaticPaidFallback ? 'Habilitado' : 'Bloqueado'}</dd></dl></section>
+      <section class="panel"><div class="panel-head"><h2>Agendamentos e resiliência</h2></div><dl class="detail-list">${(data.schedules || []).map((schedule) => `<dt>${escapeHtml(label(schedule.activity))}</dt><dd>A cada ${formatNumber(Math.round(schedule.intervalMs / 60000))} minutos · ${schedule.enabled ? 'Ativo' : 'Desativado'}</dd>`).join('')}<dt>Tentativas por etapa</dt><dd>${escapeHtml(data.resilience?.maxStageAttempts || '—')}</dd><dt>Backoff máximo</dt><dd>${formatNumber(Math.round((data.resilience?.maxBackoffMs || 0) / 1000))} segundos</dd><dt>Circuito de provedor</dt><dd>${escapeHtml(data.resilience?.providerFailureThreshold || '—')} falhas</dd></dl></section>
+      <details class="panel"><summary>Dados técnicos completos</summary><pre class="code-block">${escapeHtml(JSON.stringify({radar: data.radar, research: data.research, writing: data.writing, review: data.review, images: data.images, publication: data.publication, security: data.security, aiLimits: data.aiLimits, schedules: data.schedules, resilience: data.resilience, providerPolicy: data.providerPolicy}, null, 2))}</pre></details>`;
   },
 
   async audit() {
     const {data} = await api('/api/audit?limit=100');
-    root.innerHTML = `<div class="page-head"><div><p>Registro de operações administrativas. Segredos são removidos antes da gravação.</p></div></div>
-      ${data.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Ação</th><th>Usuário</th><th>Alvo</th><th>Detalhes</th></tr></thead><tbody>
-        ${data.map((item) => `<tr><td>${formatDate(item.at)}</td><td>${escapeHtml(item.action)}</td><td>${escapeHtml(item.user_id || 'bootstrap')}</td><td>${escapeHtml(item.target_type || '—')} ${escapeHtml(item.target_id || '')}</td><td><span class="muted">${escapeHtml(JSON.stringify(item.details))}</span></td></tr>`).join('')}
-      </tbody></table></div>` : empty('Nenhuma operação administrativa registrada.')}`;
+    const query = state.queries.audit || {};
+    const actions = [...new Set(data.map((item) => item.action))].sort();
+    const filtered = data.filter((item) => (!query.from || String(item.at).slice(0, 10) >= query.from)
+      && (!query.to || String(item.at).slice(0, 10) <= query.to)
+      && (!query.action || item.action === query.action));
+    root.innerHTML = `<div class="page-head"><div><p>Registro de operações administrativas. Hashes e identificadores técnicos ficam recolhidos.</p></div></div>
+      <form class="toolbar" data-form="audit-filter"><input type="date" name="from" value="${escapeHtml(query.from || '')}" aria-label="Data inicial"><input type="date" name="to" value="${escapeHtml(query.to || '')}" aria-label="Data final"><select name="action"><option value="">Todas as ações</option>${actions.map((item) => `<option value="${escapeHtml(item)}" ${query.action === item ? 'selected' : ''}>${escapeHtml(actionLabels[item] || item)}</option>`).join('')}</select><button class="primary compact" type="submit">Filtrar</button></form>
+      ${filtered.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Ação</th><th>Operador</th><th>Alvo</th><th>Detalhes</th></tr></thead><tbody>
+        ${filtered.map((item) => `<tr><td>${formatDate(item.at)}</td><td>${escapeHtml(actionLabels[item.action] || item.action)}</td><td>Administrador local</td><td>${escapeHtml(label(item.target_type) || 'Sistema')} ${escapeHtml(compactIdentifier(item.target_id))}</td><td><span class="muted">${escapeHtml(item.details?.reason || (Object.hasOwn(item.details || {}, 'newValue') ? `Alterado de ${item.details.previousValue} para ${item.details.newValue}` : item.details?.value || 'Operação registrada'))}</span><details><summary>Técnico</summary><code>${escapeHtml(JSON.stringify(item.details))}</code></details></td></tr>`).join('')}
+      </tbody></table></div>` : empty('Nenhuma operação administrativa registrada para o filtro.')}`;
   },
 };
 
 async function openRadarDetail(id) {
   const {data} = await api(`/api/radar/${id}`);
   openDrawer(`
-    <div class="drawer-head"><div><p class="eyebrow">Radar</p><h2>${escapeHtml(data.title)}</h2>${badge(data.status)}</div><button class="icon-button" data-action="close-drawer" aria-label="Fechar">×</button></div>
+    <div class="drawer-head"><div><p class="eyebrow">Radar</p><h2>${escapeHtml(data.title)}</h2>${badge(data.status, data.statusLabel || label(data.status))}</div><button class="icon-button" data-action="close-drawer" aria-label="Fechar">×</button></div>
     <div class="drawer-body">
       <section class="detail-section"><h3>Avaliação</h3><dl class="detail-list"><dt>Score</dt><dd>${escapeHtml(data.score)}</dd><dt>Prioridade</dt><dd>${escapeHtml(data.assessment.priority || '—')}</dd><dt>Editorial</dt><dd>${escapeHtml(data.assessment.editorial?.score ?? '—')}</dd><dt>Tendências</dt><dd>${escapeHtml(data.assessment.trends?.score ?? '—')}</dd><dt>Motivo</dt><dd>${escapeHtml(data.reason || data.assessment.classificationReason || '—')}</dd></dl></section>
       <section class="detail-section"><h3>Fontes e sinais</h3><div class="event-list">${data.signals.map((signal) => `<div class="event-item"><strong>${escapeHtml(signal.provider || signal.organization)}</strong><p>${escapeHtml(signal.url || signal.feedUrl || 'URL indisponível')}<br>${formatDate(signal.observedAt)} · ${escapeHtml(signal.region || '—')}</p></div>`).join('')}</div></section>
       <section class="detail-section"><h3>Histórico</h3><pre class="code-block">${escapeHtml(JSON.stringify(data.history, null, 2))}</pre></section>
-      <div class="form-actions"><button class="secondary" data-action="radar-select" data-id="${data.id}">Selecionar</button><button class="ghost" data-action="radar-dismiss" data-id="${data.id}">Descartar</button><button class="ghost" data-action="radar-reassess" data-id="${data.id}">Reavaliar ranking</button></div>
+      <div class="form-actions">${(data.allowedActions || []).map((name) => name === 'select' ? `<button class="secondary" data-action="radar-select" data-id="${data.id}">Selecionar</button>` : name === 'dismiss' ? `<button class="ghost" data-action="radar-dismiss" data-id="${data.id}">Descartar</button>` : `<button class="ghost" data-action="radar-reassess" data-id="${data.id}">Reavaliar ranking</button>`).join('')}</div>
     </div>`);
 }
 
@@ -425,13 +541,13 @@ async function openArticleDetail(id) {
   openDrawer(`
     <div class="drawer-head"><div><p class="eyebrow">Redação</p><h2>${escapeHtml(data.title)}</h2><div>${badge(data.status)} ${data.editorial ? badge(data.editorial.state) : ''}</div></div><button class="icon-button" data-action="close-drawer" aria-label="Fechar">×</button></div>
     <div class="drawer-body">
-      <section class="detail-section"><h3>Metadados</h3><dl class="detail-list"><dt>Editoria</dt><dd>${escapeHtml(data.category)}</dd><dt>Registro editorial</dt><dd>${escapeHtml(data.editorialId || '—')}</dd><dt>Qualidade</dt><dd>${data.quality ? `${data.quality.score} (${data.quality.coverage}% cobertura)` : 'Indisponível'}</dd><dt>Revisão</dt><dd>${escapeHtml(data.review?.latest?.status || 'Sem revisão')}</dd><dt>Verificação</dt><dd>${data.verification ? data.verification.valid ? 'Aprovada' : 'Bloqueada' : 'Pendente'}</dd><dt>Aprovação</dt><dd>${data.editorial?.approval ? 'Humana registrada' : data.editorial?.policyAuthorization ? 'Política isolada' : 'Não realizada'}</dd></dl></section>
+      <section class="detail-section"><h3>Metadados</h3><dl class="detail-list"><dt>Editoria</dt><dd>${escapeHtml(label(data.category))}</dd><dt>Registro editorial</dt><dd>${escapeHtml(compactIdentifier(data.editorialId))}</dd><dt>Qualidade</dt><dd>${data.quality ? `${escapeHtml(data.quality.score)} (${escapeHtml(data.quality.coverage)}% cobertura)` : 'Indisponível'}</dd><dt>Revisão</dt><dd>${escapeHtml(label(data.reviewStatus?.state || data.review?.latest?.status || 'pending'))}${(data.reviewStatus?.result || data.review?.latest?.result) ? ` · ${escapeHtml(data.reviewStatus?.result || data.review.latest.result)}` : ''}<br><span class="muted">${(data.reviewStatus?.stale ?? true) ? 'Revisão desatualizada' : 'Revisão vinculada ao conteúdo atual'}</span></dd><dt>Risco</dt><dd>${badge(data.risk?.level || 'unknown', label(data.risk?.level || 'unknown'))}</dd><dt>Verificação</dt><dd>${data.verification ? data.verification.valid ? 'Aprovada' : 'Bloqueada' : 'Pendente'}</dd><dt>Elegibilidade</dt><dd>${escapeHtml(label(data.eligibility?.status))}</dd><dt>Aprovação</dt><dd>${data.editorial?.approval ? 'Humana registrada' : data.editorial?.policyAuthorization ? 'Automatizada por política em sandbox' : 'Não realizada'}</dd></dl>${(data.blockers || []).length ? `<div class="notice warning"><strong>Bloqueios:</strong><br>${escapeHtml(data.blockers.join(' · '))}</div>` : ''}</section>
       ${draft ? `<section class="detail-section"><h3>Edição segura</h3><form data-form="article-edit" data-id="${data.topicId}"><label>Título</label><input name="title" maxlength="180" value="${escapeHtml(draft.title)}" required><label>Resumo</label><textarea name="summary" maxlength="500" required>${escapeHtml(draft.summary)}</textarea><label>Motivo da revisão</label><input name="reason" minlength="5" required><p class="muted">Alterações reutilizam a revisão controlada do newsroom e invalidam validação/aprovação anteriores quando aplicável.</p><div class="form-actions"><button class="primary" type="submit">Salvar revisão</button></div></form></section>` : '<div class="notice warning">Rascunho não editável nesta central.</div>'}
       <section class="detail-section"><h3>Validação determinística</h3><p class="muted">Reutiliza os validadores existentes. Não aprova nem publica.</p><button class="secondary" data-action="article-verify" data-id="${data.topicId}">Executar validação</button></section>
       ${['validated','approved'].includes(data.editorial?.state) ? `<section class="detail-section"><h3>Prévia privada</h3><p class="muted">O build será gravado em reports/evidence/latest/admin-preview, sem integrar public/.</p><button class="secondary" data-action="article-preview" data-id="${data.topicId}">Gerar prévia isolada</button></section>` : ''}
-      <section class="detail-section"><h3>Conteúdo</h3><pre class="code-block">${escapeHtml((draft?.sections || []).map((section) => `${section.title}\n${section.paragraphs.join('\n')}`).join('\n\n') || 'Conteúdo indisponível')}</pre></section>
-      <section class="detail-section"><h3>Claims e evidências</h3><pre class="code-block">${escapeHtml(JSON.stringify({claims: data.claims, evidence: data.evidence}, null, 2))}</pre></section>
-      <section class="detail-section"><h3>Fontes</h3><div class="event-list">${data.sources.map((source) => `<div class="event-item"><strong>${escapeHtml(source.organization)}</strong><p>${escapeHtml(source.title || source.finalUrl)}<br>${formatDate(source.checkedAt)}</p></div>`).join('') || '<p class="muted">Nenhuma fonte associada.</p>'}</div></section>
+      <section class="detail-section"><h3>Conteúdo</h3><div class="article-content">${(draft?.sections || []).map((section) => `<section><h4>${escapeHtml(section.title)}</h4>${section.paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`).join('') || '<p class="muted">Conteúdo indisponível.</p>'}</div></section>
+      <section class="detail-section"><h3>Afirmações e evidências</h3><div class="claim-list">${data.claims.map((claim, index) => `<article class="claim-card"><strong>Afirmação ${index + 1}</strong><p>${escapeHtml(claim.text)}</p><span class="muted">${escapeHtml(claim.classification || claim.nature || 'classificação indisponível')} · ${(claim.evidenceIds || []).map((evidenceId) => compactIdentifier(evidenceId)).map(escapeHtml).join(' · ') || 'sem evidência associada'}</span></article>`).join('') || '<p class="muted">Nenhuma afirmação registrada.</p>'}</div><details><summary>JSON técnico</summary><pre class="code-block">${escapeHtml(JSON.stringify({claims: data.claims, evidence: data.evidence}, null, 2))}</pre></details></section>
+      <section class="detail-section"><h3>Fontes</h3><div class="event-list">${data.sources.map((source) => { const url = safeUrl(source.finalUrl); return `<div class="event-item"><strong>${escapeHtml(source.organization)}</strong><p>${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.title || url)}</a>` : escapeHtml(source.title || 'URL indisponível')}<br>${formatDate(source.checkedAt)}</p></div>`; }).join('') || '<p class="muted">Nenhuma fonte associada.</p>'}</div></section>
     </div>`);
 }
 
@@ -462,7 +578,7 @@ async function action(name, element) {
     if (!confirm('Gerar prévia privada isolada desta matéria?')) return;
     const {data} = await api(`/api/articles/${id}/preview`, {method: 'POST', body: {}});
     showToast('Prévia privada gerada sem publicação.');
-    openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Prévia isolada</p><h2>Matéria renderizada</h2></div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><div class="notice info">Diretório privado; nenhuma publicação foi realizada.</div><pre class="code-block">${escapeHtml(JSON.stringify(data, null, 2))}</pre></div>`);
+    openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Prévia isolada</p><h2>Matéria renderizada</h2></div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><div class="notice info">Prévia autenticada em diretório privado; nenhuma publicação foi realizada.</div><div class="form-actions"><a class="primary" href="${escapeHtml(data.url)}" target="_blank" rel="noopener noreferrer">Abrir prévia autenticada</a></div><pre class="code-block">${escapeHtml(JSON.stringify(data, null, 2))}</pre></div>`);
     return;
   }
   if (name === 'article-verify') {
@@ -504,8 +620,25 @@ async function action(name, element) {
       showToast('Job não encontrado.', 'error');
       return;
     }
-    openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Automação</p><h2>${escapeHtml(job.id)}</h2>${badge(job.status)}</div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><dl class="detail-list"><dt>Pauta</dt><dd>${escapeHtml(job.topicId || '—')}</dd><dt>Etapa</dt><dd>${escapeHtml(job.stage || '—')}</dd><dt>Tentativas</dt><dd>${escapeHtml(job.attempts)}</dd><dt>Erro</dt><dd>${escapeHtml(job.error?.message || '—')}</dd><dt>Retomada real</dt><dd>Bloqueada; somente inspeção e simulação</dd></dl><h3>Etapas</h3><pre class="code-block">${escapeHtml(JSON.stringify(job.steps, null, 2))}</pre></div>`);
+    openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Automação</p><h2>${escapeHtml(job.topicTitle || compactIdentifier(job.topicId))}</h2>${badge(job.status, job.statusLabel || label(job.status))}</div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><dl class="detail-list"><dt>Job</dt><dd>${escapeHtml(compactIdentifier(job.id))}</dd><dt>Pauta</dt><dd>${escapeHtml(job.topicTitle || compactIdentifier(job.topicId))}</dd><dt>Etapa</dt><dd>${escapeHtml(job.stageLabel || label(job.stage))}</dd><dt>Tentativas</dt><dd>${escapeHtml(job.attempts)} de ${escapeHtml(job.maxAttempts)} (${escapeHtml(job.attemptsRemaining)} restantes)</dd><dt>Próxima tentativa</dt><dd>${formatDate(job.nextAttemptAt)}</dd><dt>Classificação da falha</dt><dd>${escapeHtml(job.failureClass || '—')}</dd><dt>Motivo</dt><dd>${escapeHtml(job.failureReason || '—')}</dd><dt>Exige humano</dt><dd>${job.requiresHuman ? 'Sim' : 'Não'}</dd><dt>Retomada real</dt><dd>Bloqueada; reprocessamento apenas em sandbox</dd></dl>${job.retryable ? `<div class="form-actions"><button class="secondary" data-action="automation-retry" data-id="${escapeHtml(job.id)}">Reenfileirar em sandbox</button></div>` : ''}<h3>Etapas</h3><pre class="code-block">${escapeHtml(JSON.stringify(job.steps, null, 2))}</pre><h3>Histórico de retry</h3><pre class="code-block">${escapeHtml(JSON.stringify(job.retryHistory, null, 2))}</pre></div>`);
     return;
+  }
+  if (name === 'automation-retry') {
+    const reason = prompt('Motivo do reprocessamento em sandbox (mínimo 5 caracteres):');
+    if (!reason?.trim()) return;
+    if (!confirm('Reenfileirar este job apenas para sandbox? Nenhuma chamada real será iniciada.')) return;
+    await api(`/api/automation/jobs/${id}/retry`, {method: 'POST', body: {reason}});
+    showToast('Job reenfileirado para reprocessamento isolado.');
+    closeDrawer();
+    return navigate('automation');
+  }
+  if (name === 'provider-confirm') {
+    const reason = prompt('Como a disponibilidade e a cota foram confirmadas externamente?');
+    if (!reason?.trim()) return;
+    if (!confirm('Rearmar este provedor localmente? Nenhuma chamada será feita agora.')) return;
+    await api(`/api/ai/providers/${id}/confirm`, {method: 'POST', body: {reason}});
+    showToast('Disponibilidade confirmada sem chamada externa.');
+    return navigate('ai');
   }
   if (name === 'automation-pause') {
     const reason = prompt('Motivo da pausa (mínimo 5 caracteres):');
@@ -545,6 +678,14 @@ async function submitForm(form) {
     state.queries.publications = {...values, page: 1};
     return navigate('publications');
   }
+  if (type === 'ai-filter') {
+    state.queries.ai = values;
+    return navigate('ai');
+  }
+  if (type === 'audit-filter') {
+    state.queries.audit = values;
+    return navigate('audit');
+  }
   if (type === 'article-edit') {
     if (!confirm('Salvar a revisão? A aprovação anterior será invalidada quando aplicável.')) return;
     await api(`/api/articles/${form.dataset.id}`, {method: 'PUT', body: values});
@@ -554,7 +695,8 @@ async function submitForm(form) {
   }
   if (type === 'setting') {
     if (!confirm('Confirmar a alteração desta configuração? A operação será auditada.')) return;
-    await api('/api/settings', {method: 'PUT', body: {key: form.dataset.key, value: Number(values.value)}});
+    const input = form.elements.value;
+    await api('/api/settings', {method: 'PUT', body: {key: form.dataset.key, value: input.type === 'number' ? Number(values.value) : values.value}});
     showToast('Configuração atualizada e auditada.');
     return navigate('settings');
   }

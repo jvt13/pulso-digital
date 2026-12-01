@@ -12,6 +12,7 @@ import {
   writeOperationalState,
 } from '../storage/operational.mjs';
 import {appendEvent, defaultAutomationState, trimAutomationState, validateAutomationState} from './state.mjs';
+import {retryPolicy} from './resilience.mjs';
 
 export class AutomationRepository {
   constructor(root, {now = () => new Date().toISOString()} = {}) {
@@ -26,6 +27,7 @@ export class AutomationRepository {
   _validateConfig() {
     const c = this.config;
     check(c.schemaVersion === '1.0' && c.pausedByDefault === true, 'AUTOMATION_CONFIG', 'Configuração da automação inválida.');
+    check(typeof c.sandboxPublicationEnabled === 'boolean', 'AUTOMATION_CONFIG', 'Trava de publicação sandbox ausente.');
     check(c.maxArticlesPerDay > 0 && c.maxArticlesPerDay <= 3 && c.maxConcurrentAiRequests === 1, 'AUTOMATION_CONFIG', 'Limites editoriais inválidos.');
     check(c.maxDailyTokens === 50000 && c.maxMonthlySpendUsd === 0, 'AUTOMATION_CONFIG', 'Orçamento da automação inválido.');
     check(c.missedPolicy === 'coalesce' && Number.isInteger(c.maxCatchUpMs) && c.maxCatchUpMs > 0, 'AUTOMATION_CONFIG', 'Política de atraso inválida.');
@@ -33,6 +35,8 @@ export class AutomationRepository {
     check(Array.isArray(c.schedules) && c.schedules.length > 0 && new Set(c.schedules.map((item) => item.id)).size === c.schedules.length, 'AUTOMATION_CONFIG', 'Agendas inválidas.');
     for (const schedule of c.schedules) check(['health', 'radar', 'selection', 'backup'].includes(schedule.activity) && Number.isInteger(schedule.intervalMs) && schedule.intervalMs > 0, 'AUTOMATION_CONFIG', 'Agenda inválida.');
     check(c.ai && typeof c.ai.enabled === 'boolean' && c.ai.provider === 'groq' && c.ai.reviewProvider === 'gemini' && typeof c.ai.freeTierConfirmed === 'boolean', 'AUTOMATION_CONFIG', 'Configuração de IA inválida.');
+    retryPolicy(c);
+    check(c.providerPolicy?.automaticPaidFallback === false, 'AUTOMATION_CONFIG', 'Fallback pago automático deve permanecer desativado.');
   }
 
   _backend() {

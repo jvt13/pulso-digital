@@ -18,6 +18,7 @@ function classify(error) {
   if (code === 'FREE_TIER_UNCONFIRMED') return ['FREE_TIER_UNCONFIRMED', 'confirm-free-tier', 'auth'];
   if (code === 'PAID_BLOCKED') return ['PAID_BLOCKED', 'keep-paid-services-disabled', 'policy'];
   if (code === 'BUDGET') return ['BUDGET_EXHAUSTED', 'wait-for-budget-window-or-reduce-scope', 'budget'];
+  if (code === 'QUOTA_EXHAUSTED') return ['QUOTA_EXHAUSTED', 'wait-for-confirmed-quota-renewal', 'quota'];
   if (code === 'RATE_LIMIT') return ['RATE_LIMITED', 'wait-for-minute-window', 'budget'];
   if (code === 'TOKEN_LIMIT') return ['REQUEST_TOO_LARGE', 'reduce-prompt-or-split-with-budget', 'input'];
   if (code === 'REVIEW_BUDGET') return ['BUDGET_EXHAUSTED', 'wait-for-review-budget-or-reduce-scope', 'budget'];

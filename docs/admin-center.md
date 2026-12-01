@@ -93,11 +93,16 @@ explícita de cookies seguros.
 - Imagens privadas com metadados e manifesto de direitos.
 - Catálogo de publicações existentes, sem alteração real.
 - Automação consultável, pausa e simulação de planejamento; retomada real bloqueada.
+- Jobs com título da pauta, tradução de etapas, tentativas restantes, próxima tentativa
+  e reprocessamento exclusivamente sandbox.
 - Consumo de IA, chamadas e distribuição por etapa quando registrada.
 - Monitoramento local, snapshots e backups somente consultivos.
 - Três configurações com validação e auditoria: retenção do radar, máximo diário da
   automação e idade máxima de conteúdo.
 - Histórico administrativo.
+- Modo operacional autenticado e auditado: manual, assistido ou autônomo controlado.
+- Prévia privada autenticada aberta diretamente no navegador.
+- Revisão semântica separada de aprovação, com resultado, vínculo e atualidade.
 
 ## Limitações deliberadas
 
@@ -106,6 +111,8 @@ explícita de cookies seguros.
 - A aprovação humana continua pelos comandos editoriais existentes.
 - A interface não transforma tokens em dinheiro.
 - O catálogo de publicações é somente leitura nesta versão.
+- O modo autônomo funciona somente com `autonomousSimulationOnly` e a trava explícita
+  `sandboxPublicationEnabled` da raiz isolada.
 - O painel não deve ser usado para operar duas instâncias de produção sobre o mesmo
   estado editorial.
 - O processo administrativo deve ser encerrado antes de backup/restauração que copie

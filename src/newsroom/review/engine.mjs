@@ -38,7 +38,7 @@ export class ReviewEngine {
   reviewBudget(state=this.repo.read()){const review=this.repo.config.review,usage=taskUsage(state,review);return {taskId:review.taskId,provider:review.provider,model:review.model,calls:usage.calls,maxCalls:review.maxCallsPerTask,tokens:usage.tokens,maxTokens:review.maxTokensPerTask,remainingCalls:Math.max(0,review.maxCallsPerTask-usage.calls),remainingTokens:Math.max(0,review.maxTokensPerTask-usage.tokens),incomplete:usage.incomplete};}
   status(id){const record=this.repo.get(id);check(record?.draft,'STATE','Rascunho indisponível.');const configuration=this._configuration();const context=this._reviewContext(record,configuration);const reviews=record.reviews||[],latest=reviews.at(-1)||null;return {id,contentHash:context.contentHash,configurationHash:configuration.configurationHash,provider:configuration.provider,model:configuration.model,promptVersion:configuration.promptVersion,schemaVersion:REVIEW_SCHEMA_VERSION,promptChars:context.promptChars,evidenceCoverage:context.evidenceCoverage,reviewCount:reviews.length,latest:latest?{id:latest.id,status:latest.status,result:latest.result??null,createdAt:latest.createdAt,contentHash:latest.contentHash,configurationHash:latest.configurationHash,model:latest.model,findings:latest.findings?.length??0,severityCounts:latest.severityCounts??null,evidenceCoverage:latest.evidenceCoverage??null,usage:latest.usage??null}:null,stale:!latest||latest.contentHash!==context.contentHash||latest.configurationHash!==configuration.configurationHash,budget:this.reviewBudget()};}
   history(id){const record=this.repo.get(id);check(record,'NOT_FOUND','Pauta não encontrada.');return (record.reviews||[]).map(({id:reviewId,status,result,modelResult,createdAt,provider,model,promptVersion,contentHash,configurationHash,findings,severityCounts,claimStatusCounts,evidenceCoverage,usage,error})=>({id:reviewId,status,result:result??null,modelResult:modelResult??null,createdAt,provider,model,promptVersion,contentHash,configurationHash,findings:findings?.length??0,severityCounts:severityCounts??null,claimStatusCounts:claimStatusCounts??null,evidenceCoverage:evidenceCoverage??null,usage:usage??null,error:error??null}));}
-  async review(id,{provider,model,freeTierConfirmed=false,dryRun=false}={}){
+  async review(id,{provider,model,freeTierConfirmed=false,dryRun=false,runContext=null}={}){
     return this.repo.withLock(async()=>{
       const state=this.repo.read(),record=state.topics[id];
       check(record?.draft&&record?.dossier,'STATE','Rascunho e dossiê são obrigatórios para revisão.');
@@ -97,6 +97,9 @@ export class ReviewEngine {
           prompt:context.prompt,
           now:this.repo.now(),
           operation:'review',
+          stage:'review',
+          runId:runContext?.runId||null,
+          jobId:runContext?.jobId||null,
           taskId:reviewConfig.taskId,
           maxOutputTokens:reviewConfig.maxOutputTokens,
           maxInputTokens:reviewConfig.maxInputTokens,

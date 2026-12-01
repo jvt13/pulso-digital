@@ -1,4 +1,4 @@
-# PulsoBit — v1.7.0
+# PulsoBit — v1.8.0
 
 Portal editorial em português com 8 matérias públicas, 5 editorias e busca. O nome
 técnico e o repositório continuam `pulso-digital`; a marca pública é **PulsoBit** e o
@@ -104,7 +104,7 @@ domínio de produção é `https://pulsobit.tech`.
 `content/articles.json`: fonte única das matérias, com slug, categoria, título, resumo, data de publicação, data do fato opcional, tags, imagem, seções e fontes. `src/build.mjs`: gerador. `src/art.mjs`: arte conceitual local. `public/assets`: CSS, JS e imagens. `public/`: saída pronta para servir.
 
 ## Automação editorial supervisionada
-O orquestrador da versão 1.7.0 coordena radar, seleção, pesquisa, evidências, redação, validação determinística, revisão independente, preparação de imagem, importação privada e elegibilidade de publicação. A central administrativa reutiliza esses serviços sem criar motor paralelo. A automação inicia pausada, não aprova, não publica e mantém a IA real desativada por padrão. Resultados de revisão `changes-required`, imagem pendente ou aprovação ausente bloqueiam publicação. Não republicar feeds ou artigos; usar tendências como sinal de interesse, não como fonte factual. A seleção “No radar” atual é editorial, não um ranking real.
+O orquestrador da versão 1.8.0 coordena radar, seleção, pesquisa, evidências, redação, validação determinística, revisão independente, preparação de imagem, importação privada, política e publicação isolada. A central administrativa reutiliza esses serviços sem criar motor paralelo. A automação inicia pausada; aprovação e publicação reais permanecem desativadas, e o modo autônomo é homologado somente em sandbox. Recuperação, cotas, retries e circuit breaker estão documentados em [docs/autonomous-automation.md](docs/autonomous-automation.md).
 
 ### Publicação controlada
 

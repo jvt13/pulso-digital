@@ -39,7 +39,36 @@ function directoryBytes(directory) {
 }
 
 function memoryInfo(file = '/proc/meminfo') {
-  if (!fs.existsSync(file)) return {totalBytes: 0, availableBytes: 0, swapTotalBytes: 0};
+  if (process.platform === 'win32') {
+    const base = {
+      totalBytes: os.totalmem(),
+      availableBytes: os.freemem(),
+      source: 'node-os',
+      swapSource: 'windows-pagefile',
+      swapApplicable: true,
+    };
+    const result = spawnSync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '(Get-CimInstance Win32_PageFileUsage | Measure-Object -Property AllocatedBaseSize -Sum).Sum',
+    ], {encoding: 'utf8', windowsHide: true, timeout: 5000});
+    if (result.status === 0) {
+      const megabytes = Number(String(result.stdout || '').trim()) || 0;
+      return {...base, swapTotalBytes: megabytes * 1024 * 1024, swapState: megabytes > 0 ? 'present' : 'absent'};
+    }
+    return {...base, swapTotalBytes: null, swapState: 'unavailable', collectionError: result.error?.code || 'PAGEFILE_UNAVAILABLE'};
+  }
+  if (!fs.existsSync(file)) {
+    return {
+      totalBytes: os.totalmem(),
+      availableBytes: os.freemem(),
+      swapTotalBytes: null,
+      swapState: 'unavailable',
+      source: 'node-os',
+      collectionError: 'MEMINFO_UNAVAILABLE',
+    };
+  }
   const values = Object.fromEntries(fs.readFileSync(file, 'utf8').split(/\r?\n/).map((line) => {
     const match = /^([^:]+):\s+(\d+)\s+kB$/.exec(line);
     return match ? [match[1], Number(match[2]) * 1024] : null;
@@ -48,6 +77,9 @@ function memoryInfo(file = '/proc/meminfo') {
     totalBytes: bytes(values.MemTotal),
     availableBytes: bytes(values.MemAvailable),
     swapTotalBytes: bytes(values.SwapTotal),
+    swapState: bytes(values.SwapTotal) > 0 ? 'present' : 'absent',
+    swapApplicable: true,
+    source: '/proc/meminfo',
   };
 }
 
@@ -87,11 +119,15 @@ export function evaluateHealth(snapshot, policy) {
   } else if (snapshot.disk.freeBytes < thresholds.diskWarningFreeBytes) {
     add('warning', 'DISK_WARNING', 'Espaço livre abaixo do limite de aviso.', snapshot.disk);
   }
-  if (snapshot.memory.totalBytes > 0 && snapshot.memory.availableBytes < thresholds.memoryWarningAvailableBytes) {
+  if (!(snapshot.memory.totalBytes > 0) || !(snapshot.memory.availableBytes >= 0)) {
+    add('warning', 'MEMORY_UNAVAILABLE', 'Memória disponível não pôde ser coletada.', null);
+  } else if (snapshot.memory.availableBytes < thresholds.memoryWarningAvailableBytes) {
     add('warning', 'MEMORY_LOW', 'Memória disponível abaixo do limite de aviso.', snapshot.memory);
   }
-  if (snapshot.memory.swapTotalBytes === 0) {
+  if (snapshot.memory.swapState === 'absent' || (snapshot.memory.swapState === undefined && snapshot.memory.swapTotalBytes === 0)) {
     add('warning', 'SWAP_DISABLED', 'Swap ausente; qualquer alteração requer avaliação específica.', null);
+  } else if (snapshot.memory.swapState === 'unavailable') {
+    add('warning', 'SWAP_UNAVAILABLE', 'Swap ou paginação não pôde ser coletado.', null);
   }
   if (snapshot.storage.databaseBytes > thresholds.databaseWarningBytes) {
     add('warning', 'DATABASE_GROWTH', 'Banco operacional acima do limite de aviso.', snapshot.storage.databaseBytes);

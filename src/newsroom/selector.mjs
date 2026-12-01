@@ -1,12 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {RadarRepository} from '../radar/repository.mjs';
 import {RadarEngine} from '../radar/engine.mjs';
 import {check} from './common.mjs';
 
-export function candidates(root,newsroomState,config,{limit=config.maxTopicsPerRun,category=null}={}){
+export function candidates(root,newsroomState,config,{limit=config.maxTopicsPerRun,category=null,now=Date.now()}={}){
   check(Number.isInteger(limit)&&limit>0&&limit<=config.maxTopicsPerRun,'LIMIT','Limite de pautas inválido.');
   const radar=new RadarRepository(root),radarState=radar.read(),engine=new RadarEngine(radar);
   // Exportação 1.1 do radar; o snapshot privado fornece também decisões manuais.
   const exported=engine.export({mode:'editorial',limit:2000}).topics;
+  let recentArticles=[];
+  try{recentArticles=JSON.parse(fs.readFileSync(path.join(root,'content/articles.json'),'utf8'));}catch{}
+  const recentCutoff=now-72*3600000;
+  const recentByCategory=recentArticles.reduce((result,article)=>{const stamp=Date.parse(article.publishedAt||article.updatedAt||article.date);if(Number.isFinite(stamp)&&stamp>=recentCutoff)result[article.category]=(result[article.category]||0)+1;return result;},{});
   const eligibleIds=new Set(exported.map(t=>t.id));
   const choices=[];
   for(const topic of radarState.topics){
@@ -18,10 +24,14 @@ export function candidates(root,newsroomState,config,{limit=config.maxTopicsPerR
     const prior=newsroomState.topics[topic.id];
     if(prior&&['imported','review-required','research-insufficient'].includes(prior.status)&&prior.radarAssessmentHash===topic.assessmentHash)reasons.push('Pauta concluída ou aguardando intervenção humana sem alteração relevante.');
     if(topic.candidateType==='broad-topic'||topic.candidateType==='insufficient-context')reasons.push('Tema amplo/contexto insuficiente.');
+    if((topic.duplicateReferences||[]).length)reasons.push('Duplicidade já observada no radar.');
     const organization=topic.signals?.[0]?.organization||'desconhecida';
-    choices.push({id:topic.id,topic:topic.topic,category:topic.suggestedCategory,organization,status:topic.status,editorialScore:topic.pulsoEditorial?.score||0,trendsScore:topic.pulsoTrends?.score||0,manual:topic.status==='queued',eligible:reasons.length===0,reasons,assessmentHash:topic.assessmentHash});
+    const organizations=new Set((topic.signals||[]).map(signal=>signal.organization).filter(Boolean));
+    const recentCoverage=recentByCategory[topic.suggestedCategory]||0;
+    const portfolioPenalty=Math.min(15,recentCoverage*5);
+    choices.push({id:topic.id,topic:topic.topic,category:topic.suggestedCategory,organization,status:topic.status,editorialScore:topic.pulsoEditorial?.score||0,trendsScore:topic.pulsoTrends?.score||0,manual:topic.status==='queued',eligible:reasons.length===0,reasons,assessmentHash:topic.assessmentHash,sourceDiversity:organizations.size,recentCategoryCoverage:recentCoverage,portfolioPenalty,decisionRank:(topic.pulsoEditorial?.score||0)-portfolioPenalty});
   }
-  choices.sort((a,b)=>Number(b.manual)-Number(a.manual)||b.editorialScore-a.editorialScore||a.id.localeCompare(b.id));
+  choices.sort((a,b)=>Number(b.manual)-Number(a.manual)||b.decisionRank-a.decisionRank||b.trendsScore-a.trendsScore||a.id.localeCompare(b.id));
   const selected=[],byCategory=new Map(),byOrg=new Map();
   for(const diversity of [true,false])for(const c of choices.filter(x=>x.eligible&&!selected.includes(x))){
     if(selected.length>=limit)break;

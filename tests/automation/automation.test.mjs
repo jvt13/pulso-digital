@@ -24,6 +24,7 @@ import {AutomationOrchestrator} from '../../src/automation/orchestrator.mjs';
 import {dueSchedules} from '../../src/automation/scheduler.mjs';
 import {runMigrations} from '../../src/storage/migrations.mjs';
 import {openEncryptedDatabase, closeQuietly} from '../../src/storage/database.mjs';
+import {classifyFailure, backoffDelay, recordProviderFailure, providerUnavailable} from '../../src/automation/resilience.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const key = Buffer.alloc(32, 11);
@@ -45,7 +46,7 @@ function fixture(t) {
     if (previousGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = previousGroq;
     if (previousGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = previousGemini;
   });
-  for (const name of ['package.json', 'config.json', 'content', 'public', 'storage/config.json', 'storage/migrations', 'automation/config.json', 'radar/config.json', 'radar/sources.json', 'newsroom/config.json', 'newsroom/prompts', 'newsroom/schemas', 'editorial/config.json']) {
+  for (const name of ['package.json', 'config.json', 'content', 'public', 'src', 'site', 'brand', 'storage/config.json', 'storage/migrations', 'automation/config.json', 'radar/config.json', 'radar/sources.json', 'newsroom/config.json', 'newsroom/prompts', 'newsroom/schemas', 'editorial/config.json']) {
     const dest = path.join(dir, name);
     fs.mkdirSync(path.dirname(dest), {recursive: true});
     fs.cpSync(path.join(root, name), dest, {recursive: true});
@@ -229,6 +230,7 @@ function makeOrchestrator(fx, overrides = {}) {
     verify: realNewsroom.verify.bind(realNewsroom),
     prepareImage: realNewsroom.prepareImage.bind(realNewsroom),
     importDraft: realNewsroom.importDraft.bind(realNewsroom),
+    publicationPolicy: realNewsroom.publicationPolicy.bind(realNewsroom),
   };
   const reviewEngine = overrides.reviewEngine || new ReviewEngine(newsroomRepo, {dependencies: {geminiTransport: overrides.reviewTransport || reviewTransport()}});
   return new AutomationOrchestrator(fx.dir, {
@@ -253,6 +255,7 @@ test('automation: scheduler persistente, pausa, resume e plano', async t => {
   assert.equal(orchestrator.init().initialized, true);
   const before = orchestrator.repository.read();
   assert.equal(before.control.paused, true);
+  await assert.rejects(() => orchestrator.runOnce({sandboxPublication: true, freeTierConfirmed: true}), {code: 'SANDBOX_PUBLICATION_REQUIRED'});
   assert.equal(orchestrator.plan().due.length, 0);
   orchestrator.resume();
   const plan = orchestrator.plan();
@@ -301,6 +304,177 @@ test('automation: pipeline completo com motores reais e IA mockada', async t => 
     assert(eligibility.errors.some((item) => item.code === 'IMAGE_RIGHTS_REQUIRED'));
   }
   assert(eligibility.errors.some((item) => item.code === 'HUMAN_APPROVAL_REQUIRED'));
+});
+
+test('automation: autonomous-controlled publica ponta a ponta somente no sandbox', async t => {
+  const fx = fixture(t);
+  const automationConfig = JSON.parse(fs.readFileSync(path.join(fx.dir, 'automation/config.json'), 'utf8'));
+  automationConfig.sandboxPublicationEnabled = true;
+  writeJson(path.join(fx.dir, 'automation/config.json'), automationConfig);
+  const editorialConfig = JSON.parse(fs.readFileSync(path.join(fx.dir, 'editorial/config.json'), 'utf8'));
+  editorialConfig.allowSyntheticPublication = true;
+  editorialConfig.publicationPolicy.mode = 'autonomous-controlled';
+  writeJson(path.join(fx.dir, 'editorial/config.json'), editorialConfig);
+  const richDraft = compactDraft();
+  richDraft.sections.push({
+    title: 'Impacto e limites',
+    paragraphs: [
+      'A atualização pode ajudar leitores a acompanhar melhor o benchmark sintético e suas limitações.',
+      'O resultado ainda não comprova adoção real e depende de validação independente futura.',
+      'A documentação técnica oficial permite verificar o escopo e os limites declarados nesta simulação.',
+      'A equipe editorial manterá a aprovação humana obrigatória para qualquer conteúdo fora deste cenário isolado.',
+    ],
+  });
+  richDraft.claims.push(
+    {s: 2, p: 0, nature: 'documented-fact', attribution: '', ev: ['e1']},
+    {s: 2, p: 1, nature: 'documented-fact', attribution: '', ev: ['e2']},
+    {s: 2, p: 2, nature: 'documented-fact', attribution: '', ev: ['e2']},
+    {s: 2, p: 3, nature: 'documented-fact', attribution: '', ev: ['e2']},
+  );
+  const richReview = reviewFixture();
+  richReview.claimAssessments = richDraft.claims.map((claim, index) => ({
+    claimIndex: index,
+    status: 'supported',
+    reason: 'Sustentado pela fixture.',
+    evidenceIds: index >= 3 ? ['evid-fixture-2'] : ['evid-fixture'],
+  }));
+  const newsroomRepo = new NewsroomRepository(fx.dir);
+  await newsroomRepo.withLock(async () => {
+    const state = newsroomRepo.read();
+    const record = state.topics[fx.topic.id];
+    record.dossier.sources.push({
+      id: 'fonte-fixture-2',
+      organization: 'fixture-org-independent',
+      finalUrl: 'https://fixture.example/official',
+      checkedAt: at,
+      type: 'primary-organization',
+      publishedAt: at,
+      limitations: [],
+    });
+    record.dossier.evidence.push({
+      id: 'evid-fixture-2',
+      sourceId: 'fonte-fixture-2',
+      excerpt: 'The official fixture page documents the same synthetic benchmark update.',
+      hash: 'synthetic-official',
+      classification: 'confirmed',
+      completeness: 'complete',
+      roles: ['technical-context', 'impact', 'limitation'],
+      checkedAt: at,
+    });
+    newsroomRepo.save(state);
+  });
+  const orchestrator = makeOrchestrator(fx, {
+    writeTransport: async () => new Response(JSON.stringify({
+      choices: [{finish_reason: 'stop', message: {content: JSON.stringify(richDraft)}}],
+      usage: {prompt_tokens: 100, completion_tokens: 80, total_tokens: 180},
+    }), {status: 200}),
+    reviewTransport: async () => new Response(JSON.stringify({
+      candidates: [{finishReason: 'STOP', content: {parts: [{text: JSON.stringify(richReview)}]}}],
+      usageMetadata: {promptTokenCount: 50, candidatesTokenCount: 40, totalTokenCount: 90},
+    }), {status: 200}),
+  });
+  orchestrator.init();
+  orchestrator.resume();
+  const result = await orchestrator.runOnce({freeTierConfirmed: true, sandboxPublication: true});
+  assert.equal(result.runs[0].status, 'completed', JSON.stringify(result.runs[0].error));
+  const state = orchestrator.repository.read();
+  assert.equal(state.jobs[0].status, 'completed', JSON.stringify(state.jobs[0].error));
+  assert.equal(state.jobs[0].stage, 'published-sandbox');
+  assert.equal(result.automaticApproval, true);
+  assert.equal(result.automaticPublication, false);
+  assert.equal(state.jobs[0].result.automaticApproval, true);
+  assert.equal(state.jobs[0].result.publication.state, 'published');
+  assert.equal(state.jobs[0].result.publication.receipt.authorizationType, 'policy-automated');
+  assert.equal(result.runs[0].summary.publications.length, 1);
+  const editorial = new EditorialRepository(fx.dir).get(state.jobs[0].result.editorialId);
+  assert.equal(editorial.state, 'published');
+  assert.equal(editorial.approval, null);
+  assert.equal(editorial.policyAuthorization.origin, 'policy-automated');
+  assert.equal(editorial.policyAuthorization.isolated, true);
+  assert.ok(editorial.receipt.publicArticleHash);
+  assert.equal(orchestrator.editorialRepo.list().filter((record) => record.state === 'published').length, 1);
+  if (process.env.PULSO_CAPTURE_PD0075_EVIDENCE === '1') {
+    const evidenceDirectory = path.resolve('reports/evidence/latest/pd0075-autonomous');
+    fs.mkdirSync(evidenceDirectory, {recursive: true});
+    const current = orchestrator.newsroom.show(fx.topic.id);
+    fs.writeFileSync(path.join(evidenceDirectory, 'sandbox-timeline.json'), `${JSON.stringify({
+      task: 'PD-007.5',
+      synthetic: true,
+      productionConnected: false,
+      externalCalls: false,
+      aiResponses: 'simulated',
+      topic: {id: fx.topic.id, title: current.topic, category: current.category},
+      run: state.runs[0],
+      job: state.jobs[0],
+      steps: state.steps.filter((step) => step.jobId === state.jobs[0].id),
+      editorialReceipt: editorial.receipt,
+      approval: editorial.policyAuthorization,
+      image: current.image,
+      publication: state.jobs[0].result.publication,
+      criteria: {
+        review: state.jobs[0].result.review,
+        eligibility: state.jobs[0].result.eligibility,
+        automaticApproval: state.jobs[0].result.automaticApproval,
+        publicationMode: state.jobs[0].result.publicationMode,
+      },
+      simulatedConsumption: state.steps
+        .filter((step) => ['write', 'review'].includes(step.step))
+        .map((step) => ({stage: step.step, status: step.status, result: step.result || null})),
+    }, null, 2)}\n`, {mode: 0o600});
+  }
+});
+
+test('automation: resiliência classifica sem repetir requisições inválidas', () => {
+  const policy = {maxStageAttempts: 3, baseBackoffMs: 1000, maxBackoffMs: 60000, jitterRatio: 0};
+  const atIso = '2026-11-26T02:00:00.000Z';
+  assert.equal(classifyFailure({code: 'HTTP_400'}, {policy, now: atIso}).retryable, false);
+  const rate = classifyFailure({code: 'HTTP_429', retryAfterSeconds: 120}, {policy, now: atIso});
+  assert.equal(rate.status, 'deferred');
+  assert.equal(Date.parse(rate.nextAttemptAt) - Date.parse(atIso), 120000);
+  const transient = classifyFailure({code: 'HTTP_503'}, {attempt: 2, policy, now: atIso});
+  assert.equal(transient.retryable, true);
+  assert.equal(Date.parse(transient.nextAttemptAt) - Date.parse(atIso), 2000);
+  assert.equal(classifyFailure({code: 'TIMEOUT'}, {policy, now: atIso}).kind, 'temporary');
+  assert.equal(classifyFailure({code: 'TRUNCATED'}, {stage: 'write', policy}).retryStage, 'write');
+  assert.equal(classifyFailure({code: 'RESEARCH_INSUFFICIENT'}, {policy}).retryStage, 'research');
+  assert.equal(classifyFailure({code: 'AUTH_FAILED', provider: 'groq'}, {policy}).providerStatus, 'credentials-invalid');
+  assert.equal(classifyFailure({code: 'QUOTA_EXHAUSTED', provider: 'groq'}, {policy}).providerStatus, 'quota-exhausted');
+  assert.equal(backoffDelay(3, policy), 4000);
+});
+
+test('automation: pesquisa insuficiente retorna à coleta e recupera a pauta', async t => {
+  const fx = fixture(t);
+  const repository = new NewsroomRepository(fx.dir);
+  await repository.withLock(async () => {
+    const state = repository.read();
+    const record = state.topics[fx.topic.id];
+    record.status = 'research-insufficient';
+    record.dossier = {...record.dossier, insufficient: true, evidence: []};
+    repository.save(state);
+  });
+  const orchestrator = makeOrchestrator(fx);
+  let researchCalls = 0;
+  orchestrator.newsroom.research = async (id, {force = false} = {}) => {
+    researchCalls++;
+    const repo = new NewsroomRepository(fx.dir);
+    return repo.withLock(async () => {
+      const state = repo.read();
+      const record = state.topics[id];
+      record.status = 'ready-to-write';
+      record.dossier = fx.dossier;
+      record.history = [...(record.history || []), {at: '2026-11-26T02:03:04.000Z', action: 'research-retry', forced: force}];
+      repo.save(state);
+      return {id, status: record.status, alreadyResearched: false, dossier: record.dossier};
+    });
+  };
+  orchestrator.init();
+  orchestrator.resume();
+  await orchestrator.runOnce({freeTierConfirmed: true});
+  const state = orchestrator.repository.read();
+  assert.equal(researchCalls, 1);
+  assert.equal(state.jobs[0].attempts >= 2, true);
+  assert(state.jobs[0].retryHistory.some((entry) => entry.retryStage === 'research'));
+  assert(['completed', 'blocked'].includes(state.jobs[0].status), JSON.stringify(state.jobs[0].error));
 });
 
 test('automation: lease impede duas instâncias concorrentes', async t => {
@@ -498,6 +672,43 @@ test('automation: falha de provedor e revisão bloqueante são preservadas', asy
   const blocked = await blocking.runOnce({freeTierConfirmed: true});
   assert.equal(blocking.repository.read().jobs[0].status, 'blocked', JSON.stringify(blocking.repository.read().jobs[0].error));
   assert.equal(new EditorialRepository(fx2.dir).list().length, 0);
+});
+
+test('automation: HTTP 503 é reagendado e credencial inválida suspende o provedor', async t => {
+  const transientRoot = fixture(t);
+  const transient = makeOrchestrator(transientRoot, {
+    writeTransport: async () => new Response('', {status: 503, headers: {'retry-after': '1'}}),
+  });
+  transient.init();
+  transient.resume();
+  await transient.runOnce({freeTierConfirmed: true});
+  const deferred = transient.repository.read().jobs[0];
+  assert.equal(deferred.status, 'deferred', JSON.stringify(deferred.error));
+  assert.equal(deferred.error.code, 'HTTP_503');
+  assert.ok(Date.parse(deferred.nextAttemptAt) > Date.parse(at));
+
+  const authRoot = fixture(t);
+  const auth = makeOrchestrator(authRoot);
+  auth.newsroom.write = async () => {
+    throw Object.assign(new Error('Credencial inválida.'), {code: 'AUTH_FAILED', provider: 'groq'});
+  };
+  auth.init();
+  auth.resume();
+  await auth.runOnce({freeTierConfirmed: true});
+  const blocked = auth.repository.read();
+  assert.equal(blocked.jobs[0].status, 'blocked');
+  assert.equal(blocked.providers.groq.status, 'credentials-invalid');
+  assert(providerUnavailable(blocked, 'groq', new Date(Date.parse(at) + 3600000).toISOString()));
+});
+
+test('automation: circuit breaker abre após falhas classificadas do provedor', () => {
+  const state = {providers: {}};
+  const policy = {maxStageAttempts: 3, baseBackoffMs: 1000, maxBackoffMs: 60000, jitterRatio: 0, providerFailureThreshold: 2, providerCooldownMs: 5000};
+  const failure = {code: 'HTTP_503', providerStatus: 'circuit-open'};
+  recordProviderFailure(state, 'groq', failure, {now: at, policy});
+  assert.equal(state.providers.groq.status, 'circuit-open');
+  assert.equal(state.providers.groq.consecutiveFailures, 1);
+  assert(providerUnavailable(state, 'groq', at));
 });
 
 test('automation: checkpoint inclui estado da automação e restaura em diretório isolado', t => {

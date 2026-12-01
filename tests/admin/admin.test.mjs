@@ -61,8 +61,10 @@ function fakeData() {
     images: () => [],
     publications: () => ({items: [], pagination: {page: 1, pageSize: 25, total: 0, pages: 0}}),
     automation: () => ({status: {paused: true, jobs: {}, schedules: [], limits: {}}, plan: {}, jobs: [], runs: [], events: [], controls: {reason: 'blocked'}}),
+    retryAutomationJob: (id) => ({jobId: id, status: 'queued', sandboxOnly: true}),
+    confirmProviderAvailability: (provider) => ({provider, status: 'healthy', externalCallMade: false}),
     aiUsage: () => ({available: false, reason: 'fixture'}),
-    system: () => ({available: false, environment: 'fixture', currentVersion: '1.7.0', reason: 'fixture'}),
+    system: () => ({available: false, environment: 'fixture', currentVersion: '1.8.0', reason: 'fixture'}),
     settings: () => ({source: 'fixture', editable: [], radar: {}, research: {}, publication: {}, security: {}}),
     updateSetting: (_key, value) => ({key: 'fixture', value}),
     automationAction: () => ({dryRun: true}),
@@ -200,6 +202,8 @@ test('admin: servidor exige autenticação, CSRF, host/origem e não expõe cook
     ['/api/articles/pauta-aaaaaaaaaaaaaaaaaaaaaaaa/preview', 'POST', {}],
     ['/api/articles/pauta-aaaaaaaaaaaaaaaaaaaaaaaa/verify', 'POST', {}],
     ['/api/automation/actions', 'POST', {action: 'simulate'}],
+    ['/api/automation/jobs/job-00000000-0000-0000-0000-000000000000/retry', 'POST', {reason: 'Teste administrativo.'}],
+    ['/api/ai/providers/groq/confirm', 'POST', {reason: 'Disponibilidade confirmada no painel do provedor.'}],
   ];
   for (const [path, method, body] of mutations) {
     const response = await fetch(`${base}${path}`, {
@@ -240,6 +244,9 @@ test('admin: configuração segura valida intervalo, evita concorrência e não 
   fs.mkdirSync(path.join(dir, '.admin-config.lock'));
   assert.throws(() => service.updateSetting('radar.retentionDays', 46, 'admin-test'), {code: 'ADMIN_CONFIG_BUSY'});
   fs.rmdirSync(path.join(dir, '.admin-config.lock'));
+  assert.equal(service.updateSetting('editorial.publicationMode', 'assisted', 'admin-test').value, 'assisted');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'editorial/config.json'))).publicationPolicy.mode, 'assisted');
+  assert.throws(() => service.updateSetting('editorial.publicationMode', 'unrestricted', 'admin-test'), {code: 'SETTING'});
   const settings = JSON.stringify(service.settings());
   assert.equal(settings.includes('PULSO_STORAGE_KEY'), false);
   assert.equal(settings.includes('GROQ_API_KEY'), false);
@@ -283,6 +290,7 @@ test('admin: integração HTTP somente leitura com o banco operacional local', {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({username: 'operador', password: 'senha-administrativa-real-123'}),
   });
+  const loginPayload = await login.json();
   const cookie = login.headers.get('set-cookie').split(';')[0];
   for (const endpoint of ['/api/dashboard', '/api/radar?page=1&pageSize=2', '/api/articles?page=1&pageSize=2', '/api/images', '/api/publications?page=1&pageSize=2', '/api/automation', '/api/ai', '/api/system', '/api/settings', '/api/audit']) {
     const response = await fetch(`${base}${endpoint}`, {headers: {Cookie: cookie}});
@@ -296,6 +304,28 @@ test('admin: integração HTTP somente leitura com o banco operacional local', {
   assert.equal(dashboard.data.cards.publications, 8);
   assert.equal(dashboard.data.automation.paused, true);
   assert.equal(dashboard.data.automation.automaticPublication, false);
+  const articles = await (await fetch(`${base}/api/articles?page=1&pageSize=20`, {headers: {Cookie: cookie}})).json();
+  const kilonova = articles.data.items.find((item) => item.title.includes('Kilonova Catcher'));
+  assert(kilonova);
+  assert.equal(kilonova.reviewStatus, 'completed');
+  assert.equal(kilonova.reviewResult, 'pass');
+  assert.equal(kilonova.reviewStale, false);
+  assert.equal(kilonova.qualityScore, 82);
+  const system = await (await fetch(`${base}/api/system`, {headers: {Cookie: cookie}})).json();
+  assert(system.data.health.memory.totalBytes > 0);
+  if (kilonova.topicId && ['validated', 'approved'].includes(kilonova.state)) {
+    const preview = await fetch(`${base}/api/articles/${kilonova.topicId}/preview`, {
+      method: 'POST',
+      headers: {Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': loginPayload.csrfToken},
+      body: '{}',
+    });
+    assert.equal(preview.status, 200);
+    const previewPayload = await preview.json();
+    assert.match(previewPayload.data.url, /^\/api\/preview\/current\//);
+    const previewPage = await fetch(`${base}${previewPayload.data.url}`, {headers: {Cookie: cookie}});
+    assert.equal(previewPage.status, 200);
+    assert.match(previewPage.headers.get('content-type'), /^text\/html/);
+  }
   const images = await (await fetch(`${base}/api/images`, {headers: {Cookie: cookie}})).json();
   assert(images.data.length > 0);
   assert.match(images.data[0].url, /^\/api\/images\/[a-f0-9]{24}\/content$/);

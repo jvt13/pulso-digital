@@ -23,6 +23,7 @@ export function defaultAutomationState(config, now = new Date().toISOString()) {
       leaseId: 'automation-orchestrator',
       version: 1,
     },
+    providers: {},
     schedules: (config.schedules || []).map((schedule) => ({
       id: schedule.id,
       activity: schedule.activity,
@@ -46,6 +47,7 @@ export function stateHash(state) {
 export function validateAutomationState(state, config) {
   check(state && state.schemaVersion === AUTOMATION_SCHEMA_VERSION, 'AUTOMATION_STATE', 'Schema do estado da automação inválido.');
   check(state.control && typeof state.control.paused === 'boolean', 'AUTOMATION_STATE', 'Controle de pausa ausente.');
+  check(!state.providers || (typeof state.providers === 'object' && !Array.isArray(state.providers)), 'AUTOMATION_STATE', 'Estado de provedores inválido.');
   for (const key of ['schedules', 'runs', 'jobs', 'steps', 'events']) check(Array.isArray(state[key]), 'AUTOMATION_STATE', `Lista ${key} inválida.`);
   check(new Set(state.schedules.map((schedule) => schedule.id)).size === state.schedules.length, 'AUTOMATION_STATE', 'Agendas duplicadas.');
   for (const schedule of state.schedules) {

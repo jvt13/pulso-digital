@@ -31,23 +31,23 @@ export class NewsroomEngine {
   show(id){check(safeId(id),'ID','ID inválido.');const item=this.repo.get(id);check(item,'NOT_FOUND','Pauta não processada no newsroom.');return item;}
   list(){return Object.values(this.repo.read().topics).map(({dossier,draft,verification,...summary})=>({...summary,hasDossier:!!dossier,hasDraft:!!draft,verification:verification?{valid:verification.valid,errors:verification.errors,warnings:verification.warnings}:null}));}
   evidence(id){const item=this.show(id);check(item.dossier,'EVIDENCE','Dossiê indisponível.');return item.dossier;}
-  async research(id,{extraUrls=[]}={}){return this.repo.withLock(async()=>{
+  async research(id,{extraUrls=[],force=false}={}){return this.repo.withLock(async()=>{
     const state=this.repo.read(),topic=this.radarTopic(id),eligible=new Set(new RadarEngine(new RadarRepository(this.repo.root)).export({mode:'editorial',limit:2000}).topics.map(t=>t.id));
     check(eligible.has(id)&&!['dismissed','deferred'].includes(topic.status),'TOPIC','Pauta descartada, ampla, antiga ou sem conexão editorial.');
-    const prior=state.topics[id];if(prior?.dossier&&prior.radarAssessmentHash===topic.assessmentHash)return {id,status:prior.status,alreadyResearched:true,dossier:prior.dossier};
+    const prior=state.topics[id];if(!force&&prior?.dossier&&prior.radarAssessmentHash===topic.assessmentHash)return {id,status:prior.status,alreadyResearched:true,dossier:prior.dossier};
     const result=await research(topic,this.repo.config.research,{extraUrls,dependencies:this.dependencies.research||{},cache:state.researchCache});
     state.researchCache=result.cache;const {cache,...dossier}=result;
     const record={id,radarAssessmentHash:topic.assessmentHash,topic:topic.topic,category:topic.suggestedCategory,status:dossier.insufficient?'research-insufficient':'ready-to-write',dossier,draft:null,verification:null,image:null,editorialId:null,synthetic:false,history:[...(prior?.history||[]),{at:this.repo.now(),action:'research',status:dossier.insufficient?'research-insufficient':'ready-to-write',sources:dossier.sources.length,evidence:dossier.evidence.length}]};
     state.topics[id]=record;this.repo.save(state);return {id,status:record.status,alreadyResearched:false,dossier};
   });}
-  async write(id,{provider=this.repo.config.provider,model=this.repo.config.models[provider],freeTierConfirmed=false,transport,fixture,retryReason=null}={}){return this.repo.withLock(async()=>{
-    const state=this.repo.read(),record=state.topics[id];check(record?.dossier&&!record.dossier.insufficient&&['ready-to-write','failed','review-required'].includes(record.status),'STATE','Pesquisa deve estar pronta para redação.');
+  async write(id,{provider=this.repo.config.provider,model=this.repo.config.models[provider],freeTierConfirmed=false,transport,fixture,retryReason=null,runContext=null}={}){return this.repo.withLock(async()=>{
+    const state=this.repo.read(),record=state.topics[id];check(record?.dossier&&!record.dossier.insufficient&&['ready-to-write','failed','review-required','draft-generated','image-pending','ready-to-import'].includes(record.status),'STATE','Pesquisa deve estar pronta para redação.');
     if(record.status==='failed'){
       const priorFailure=[...record.history].reverse().find(item=>item.action==='write-failed');
       record.history.push({at:this.repo.now(),action:'write-retry',priorCode:priorFailure?.code||null,reason:retryReason||'Retomada controlada após falha anterior; contadores preservados.'});
     }
     try{
-      const {response,entry,transport:transportInfo}=await writeWithBudget(this.repo,state,id,record.dossier,{provider,model,freeTierConfirmed,transport,fixture});
+      const {response,entry,transport:transportInfo}=await writeWithBudget(this.repo,state,id,record.dossier,{provider,model,freeTierConfirmed,transport,fixture,runContext});
       record.draft=response.value;
       record.ai={provider:response.provider,model:response.model,requestId:response.requestId,usage:response.usage,durationMs:response.durationMs??null,rateLimits:response.rateLimits??null,attemptId:entry.id,transportVersion:transportInfo.version,compactTransport:transportInfo.compact,promptChars:transportInfo.promptChars,reasoningEffort:response.reasoningEffort??null,thinkingLevel:response.thinkingLevel??null};
       record.synthetic=!!response.synthetic;

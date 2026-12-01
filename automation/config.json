@@ -2,6 +2,7 @@
   "schemaVersion": "1.0",
   "timezone": "America/Cuiaba",
   "pausedByDefault": true,
+  "sandboxPublicationEnabled": false,
   "missedPolicy": "coalesce",
   "maxCatchUpMs": 3600000,
   "leaseTtlMs": 900000,
@@ -9,6 +10,18 @@
   "maxConcurrentAiRequests": 1,
   "maxDailyTokens": 50000,
   "maxMonthlySpendUsd": 0,
+  "resilience": {
+    "maxStageAttempts": 3,
+    "baseBackoffMs": 1000,
+    "maxBackoffMs": 60000,
+    "jitterRatio": 0.2,
+    "providerFailureThreshold": 3,
+    "providerCooldownMs": 300000
+  },
+  "providerPolicy": {
+    "unknownQuotaMeansUnknown": true,
+    "automaticPaidFallback": false
+  },
   "ai": {
     "enabled": false,
     "provider": "groq",
