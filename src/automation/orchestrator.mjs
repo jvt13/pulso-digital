@@ -17,6 +17,14 @@ import {verifySnapshot} from '../storage/integrity.mjs';
 import {loadStorageKey} from '../storage/env.mjs';
 import {Repository as EditorialRepository} from '../editorial/repository.mjs';
 import {EditorialEngine} from '../editorial/engine.mjs';
+import {
+  activeSupervision,
+  assertSupervision,
+  createSupervisionAuthorization,
+  revokeSupervision,
+  stopSupervision,
+  supervisionPolicy,
+} from './supervised.mjs';
 
 export class AutomationOrchestrator {
   constructor(root, {now = () => new Date().toISOString(), dependencies = {}} = {}) {
@@ -290,6 +298,91 @@ export class AutomationOrchestrator {
 
   recover(reason = 'Recuperação controlada da automação.') {
     return recoverAutomation(this.root, {reason, now: this.now});
+  }
+
+  supervisionStatus() {
+    const state = this.repository.readOrNull();
+    const authorization = state ? activeSupervision(state, this.now()) : null;
+    if (authorization && state.control.supervisedAuthorization === authorization) this.repository.save(state);
+    const policy = supervisionPolicy(this.config);
+    return {
+      policy,
+      enabled: policy.realExecutionEnabled,
+      authorization: authorization ? structuredClone(authorization) : null,
+      controls: {
+        authorizeEnabled: policy.realExecutionEnabled && !authorization,
+        stopEnabled: authorization?.status === 'active',
+        revokeEnabled: Boolean(authorization && ['active', 'stopped', 'expired'].includes(authorization.status)),
+        executionEnabled: policy.executionBridgeEnabled && policy.realExecutionEnabled && authorization?.status === 'active',
+        startEnabled: policy.executionBridgeEnabled && policy.realExecutionEnabled && authorization?.status === 'active',
+        executionBridgeEnabled: policy.executionBridgeEnabled,
+        publicPublicationEnabled: false,
+        continuousAutomationEnabled: false,
+      },
+      providers: {
+        groq: {credentialConfigured: Boolean(process.env.GROQ_API_KEY), model: this.config.ai.model, quota: 'unknown', validity: 'unverified'},
+        gemini: {credentialConfigured: Boolean(process.env.GEMINI_API_KEY), model: this.config.ai.reviewModel, quota: 'unknown', validity: 'unverified'},
+      },
+      externalCalls: false,
+    };
+  }
+
+  authorizeSupervision(request, {actor = 'operador'} = {}) {
+    const state = this.repository.read();
+    const authorization = createSupervisionAuthorization(state, this.config, request, {now: this.now(), actor});
+    this.repository.save(state);
+    appendEvent(state, {
+      at: this.now(),
+      type: 'supervision',
+      severity: 'warning',
+      message: 'Autorização supervisionada criada; nenhuma chamada foi iniciada.',
+      details: {
+        authorizationId: authorization.id,
+        expiresAt: authorization.expiresAt,
+        topicId: authorization.topicId,
+        limits: authorization.limits,
+        researchExternal: authorization.researchExternal,
+        aiWrite: authorization.aiWrite,
+        aiReview: authorization.aiReview,
+        isolatedPublication: authorization.isolatedPublication,
+      },
+    }, this.config);
+    this.repository.save(state);
+    return structuredClone(authorization);
+  }
+
+  stopSupervision(reason, {actor = 'operador'} = {}) {
+    const state = this.repository.read();
+    const authorization = stopSupervision(state, {reason, now: this.now(), actor});
+    appendEvent(state, {
+      at: this.now(),
+      type: 'supervision',
+      severity: 'info',
+      message: 'Novas chamadas supervisionadas interrompidas.',
+      details: {authorizationId: authorization.id, reason},
+    }, this.config);
+    this.repository.save(state);
+    return structuredClone(authorization);
+  }
+
+  revokeSupervision(reason, {actor = 'operador'} = {}) {
+    const state = this.repository.read();
+    const authorization = revokeSupervision(state, {reason, now: this.now(), actor});
+    appendEvent(state, {
+      at: this.now(),
+      type: 'supervision',
+      severity: 'warning',
+      message: 'Autorização supervisionada revogada.',
+      details: {authorizationId: authorization.id, reason},
+    }, this.config);
+    this.repository.save(state);
+    return structuredClone(authorization);
+  }
+
+  executeSupervision() {
+    const state = this.repository.read();
+    assertSupervision(state, this.config, {now: this.now()});
+    throw Object.assign(new Error('A ponte de execução real pertence à fase B e permanece desativada.'), {code: 'SUPERVISION_EXECUTION_BLOCKED'});
   }
 
   async _backup() {

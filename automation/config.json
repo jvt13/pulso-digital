@@ -22,6 +22,17 @@
     "unknownQuotaMeansUnknown": true,
     "automaticPaidFallback": false
   },
+  "homologation": {
+    "realExecutionEnabled": false,
+    "executionBridgeEnabled": false,
+    "authorizationTtlMs": 1800000,
+    "maxTopics": 1,
+    "maxWriteCalls": 2,
+    "maxReviewCalls": 2,
+    "maxTokens": 20000,
+    "requireResearchAuthorization": true,
+    "isolatedPublicationOnly": true
+  },
   "ai": {
     "enabled": false,
     "provider": "groq",

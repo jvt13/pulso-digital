@@ -49,8 +49,7 @@ assert_under "${target}" "${RELEASES_ROOT}"
 
 current_version=$("${NODE_BIN}" -e 'process.stdout.write(require(process.argv[1]).version)' "${current}/package.json")
 target_version=$("${NODE_BIN}" -e 'process.stdout.write(require(process.argv[1]).version)' "${target}/package.json")
-"${NODE_BIN}" -e 'const a=process.argv[1].split(".").map(Number),b=process.argv[2].split(".").map(Number);for(let i=0;i<3;i++){if(b[i]>a[i])process.exit(0);if(b[i]<a[i])process.exit(1)}process.exit(1)' \
-  "${current_version}" "${target_version}" ||
+"${NODE_BIN}" "${SCRIPT_DIR}/version-greater.cjs" "${current_version}" "${target_version}" ||
   die "a versão de destino deve ser maior que ${current_version}."
 
 systemctl is-active --quiet "${SERVICE_NAME}" 2>/dev/null &&

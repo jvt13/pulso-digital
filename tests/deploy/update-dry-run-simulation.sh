@@ -52,7 +52,7 @@ touch "${TEST_ROOT}/opt/pulso-digital/runtime/node-v24.22.3-linux-x64/lib/node_m
 
 for release in current target; do
   version=1.5.2
-  [[ ${release} == target ]] && version=1.8.0
+  [[ ${release} == target ]] && version=1.9.0-rc.1
   cat > "${TEST_ROOT}/opt/pulso-digital/releases/${release}/package.json" <<EOF
 {"name":"pulso-digital","version":"${version}"}
 EOF

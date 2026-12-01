@@ -101,7 +101,7 @@ test('Nginx é exclusivo do PulsoBit e não cria servidor default', () => {
 
 test('scripts mantêm automação, IA, indexação e publicidade desativadas', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageJson.version, '1.8.0');
+  assert.equal(packageJson.version, '1.9.0-rc.1');
   const site = JSON.parse(fs.readFileSync(path.join(root, 'site/environments.json'), 'utf8'));
   assert.equal(site.environments.production.indexing, false);
   assert.equal(site.environments.production.adsense, false);
@@ -116,6 +116,17 @@ test('scripts mantêm automação, IA, indexação e publicidade desativadas', (
     {topics: expected.counts.radarTopics, evidence: expected.counts.evidence, drafts: expected.counts.drafts, tokens: expected.ai.chargedTokens},
     {topics: 247, evidence: 81, drafts: 5, tokens: 80423},
   );
+});
+
+test('comparador de atualização aceita release candidate e ordena SemVer', () => {
+  const script = path.join(root, 'deploy/scripts/version-greater.cjs');
+  const compare = (current, target) => spawnSync(process.execPath, [script, current, target], {encoding: 'utf8'}).status;
+  assert.equal(compare('1.8.0', '1.9.0-rc.1'), 0);
+  assert.equal(compare('1.9.0-rc.1', '1.9.0-rc.2'), 0);
+  assert.equal(compare('1.9.0-rc.2', '1.9.0'), 0);
+  assert.equal(compare('1.9.0', '1.9.0-rc.1'), 1);
+  assert.equal(compare('1.9.0-rc.1', '1.9.0-rc.1'), 1);
+  assert.equal(compare('inválida', '1.9.0'), 2);
 });
 
 test('bundle de migração não inclui chave ou .env no código gerador', () => {

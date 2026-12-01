@@ -17,7 +17,7 @@ APP_ROOT="${TEST_ROOT}/opt/pulso-digital"
 STATE_ROOT="${TEST_ROOT}/var/lib/pulso-digital"
 CONFIG_ROOT="${TEST_ROOT}/etc/pulso-digital"
 WEB_ROOT="${TEST_ROOT}/var/www/pulso-digital"
-RELEASE="${APP_ROOT}/releases/1.8.0"
+RELEASE="${APP_ROOT}/releases/1.9.0-rc.1"
 NODE_ROOT="${APP_ROOT}/runtime/node-v24.22.3-linux-x64"
 SECRET_MARKER="audit-must-never-print-this-value"
 
@@ -28,7 +28,7 @@ install -d -m 0755 "${APP_ROOT}" "${APP_ROOT}/releases" \
   "${APP_ROOT}/venv/bin" "${TEST_ROOT}/bin"
 install -d -m 0750 "${STATE_ROOT}" "${CONFIG_ROOT}" "${WEB_ROOT}"
 install -d -m 0700 "${STATE_ROOT}/backups"
-printf '{"name":"pulso-digital","version":"1.8.0"}\n' >"${RELEASE}/package.json"
+printf '{"name":"pulso-digital","version":"1.9.0-rc.1"}\n' >"${RELEASE}/package.json"
 printf '{"environments":{}}\n' >"${RELEASE}/site/environments.json"
 cp "${REPO_ROOT}/deploy/scripts/lib.sh" "${REPO_ROOT}/deploy/scripts/01-audit-production-security.sh" \
   "${RELEASE}/deploy/scripts/"

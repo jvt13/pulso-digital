@@ -2,7 +2,8 @@
 
 ## Garantias desta versão
 
-A versão 1.8.0 homologa o fluxo completo somente em raiz temporária isolada. A
+A versão 1.9.0-rc.1 prepara autorização real temporária, mas mantém o fluxo completo
+homologado somente em raiz temporária isolada. A
 configuração real mantém:
 
 - `automation.ai.enabled: false`;
@@ -51,6 +52,26 @@ O orquestrador existente executa:
 O painel permite reenfileirar jobs apenas como reprocessamento sandbox. A confirmação
 de provedor apenas rearma o estado local depois de verificação externa e não faz
 chamada de rede.
+
+## Homologação real supervisionada
+
+`homologation.realExecutionEnabled` e `homologation.executionBridgeEnabled` permanecem
+`false` na fase A. O painel mostra os provedores, cotas desconhecidas e os limites,
+mas não inicia chamadas.
+
+Quando a fase B for explicitamente autorizada, uma autorização temporária deverá
+fixar:
+
+- provedor e modelos exatos;
+- uma pauta;
+- duas chamadas de redação e duas de revisão, no máximo;
+- 20.000 tokens contabilizados;
+- prazo de até 30 minutos;
+- pesquisa externa, IA e publicação isolada como permissões separadas;
+- publicação pública, automação contínua e fallback pago como `false`.
+
+A criação da autorização não executa o pipeline. Execução, interrupção e revogação
+continuam controles separados.
 
 ## Homologação no Windows
 

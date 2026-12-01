@@ -78,6 +78,12 @@ const labels = {
   completed: 'Concluída',
   running: 'Em execução',
   pending: 'Pendente',
+  active: 'Ativa',
+  expired: 'Expirada',
+  revoked: 'Revogada',
+  stopped: 'Interrompida',
+  'not-configured': 'Não configurada',
+  unverified: 'Não comprovada',
   'draft-generated': 'Rascunho gerado',
   'review-required': 'Revisão necessária',
   'image-pending': 'Imagem pendente',
@@ -105,6 +111,10 @@ const labels = {
   games: 'Games',
   espaco: 'Espaço',
   tendencias: 'Tendências',
+  health: 'Saúde do sistema',
+  radar: 'Radar',
+  selection: 'Seleção editorial',
+  backup: 'Backup',
 };
 
 const actionLabels = {
@@ -121,6 +131,12 @@ const actionLabels = {
   'automation-simulate': 'Planejamento simulado',
   'automation-retry': 'Job reenfileirado em sandbox',
   'setting-update': 'Configuração atualizada',
+  'password-changed': 'Senha administrativa alterada',
+  'sessions-revoked-all': 'Sessões revogadas',
+  'supervision-authorize': 'Autorização supervisionada criada',
+  'supervision-stop': 'Execução supervisionada interrompida',
+  'supervision-revoke': 'Autorização supervisionada revogada',
+  health: 'Monitoramento executado',
 };
 
 function label(value) {
@@ -422,13 +438,22 @@ const views = {
   },
 
   async automation() {
-    const {data} = await api('/api/automation');
+    const [{data}, {data: supervision}] = await Promise.all([api('/api/automation'), api('/api/supervision')]);
+    state.supervision = supervision;
     const status = data.status;
     root.innerHTML = `
       <div class="page-head"><div><p>Controle integrado ao orquestrador. Ações reais e com custo permanecem bloqueadas.</p></div>
         <div class="table-actions"><button class="secondary compact" data-action="automation-plan">Simular planejamento</button><button class="danger compact" data-action="automation-pause" ${status.paused ? 'disabled' : ''}>Pausar automação</button></div>
       </div>
       <section class="cards-grid">${metric('Estado', status.paused ? 'Pausada' : 'Não pausada', 'Controle explícito')}${metric('Próxima execução', status.paused ? 'Aguarda retomada' : formatDate(status.nextRunAt), 'Horário local do operador')}${metric('Jobs abertos', status.jobs.open, 'Fila atual')}${metric('Falhas', status.jobs.failed, 'Histórico', status.jobs.failed ? 'alert' : 'good')}${metric('Bloqueios', status.jobs.blocked, 'Intervenção necessária', status.jobs.blocked ? 'alert' : 'good')}</section>
+      <section class="panel"><div class="panel-head"><div><h2>Homologação real supervisionada</h2><p class="muted">Preparação da fase A; chamadas e publicação pública permanecem bloqueadas.</p></div>${badge(supervision.enabled ? 'warning' : 'ok', supervision.enabled ? 'HABILITÁVEL' : 'BLOQUEADA')}</div>
+        <div class="split-grid">
+          <div><h3>Provedores</h3><dl class="detail-list"><dt>Groq</dt><dd>${escapeHtml(supervision.providers.groq.model)} · credencial ${supervision.providers.groq.credentialConfigured ? 'configurada' : 'ausente'} · validação ${escapeHtml(supervision.providers.groq.validity)} · cota ${escapeHtml(supervision.providers.groq.quota)}</dd><dt>Gemini</dt><dd>${escapeHtml(supervision.providers.gemini.model)} · credencial ${supervision.providers.gemini.credentialConfigured ? 'configurada' : 'ausente'} · validação ${escapeHtml(supervision.providers.gemini.validity)} · cota ${escapeHtml(supervision.providers.gemini.quota)}</dd></dl></div>
+          <div><h3>Autorização</h3><dl class="detail-list"><dt>Status</dt><dd>${escapeHtml(label(supervision.authorization?.status || 'not-configured'))}</dd><dt>Expira</dt><dd>${formatDate(supervision.authorization?.expiresAt)}</dd><dt>Pauta</dt><dd>${escapeHtml(compactIdentifier(supervision.authorization?.topicId) || 'A definir')}</dd><dt>Limites</dt><dd>${supervision.policy.maxTopics} pauta · ${supervision.policy.maxWriteCalls} redações · ${supervision.policy.maxReviewCalls} revisões · ${formatNumber(supervision.policy.maxTokens)} tokens</dd></dl></div>
+        </div>
+        <div class="notice ${supervision.enabled ? '' : 'info'}">${supervision.enabled ? 'Controles disponíveis somente para raiz explicitamente habilitada.' : 'A execução real está bloqueada nesta raiz. A fase B exige autorização posterior do operador e nova validação.'}</div>
+        <div class="form-actions"><button class="primary" data-action="supervision-execute" ${supervision.controls.startEnabled ? '' : 'disabled'}>Iniciar execução supervisionada</button><button class="secondary" data-action="supervision-authorize" ${supervision.controls.authorizeEnabled ? '' : 'disabled'}>Preparar autorização</button><button class="danger" data-action="supervision-stop" ${supervision.controls.stopEnabled ? '' : 'disabled'}>Interromper novas chamadas</button><button class="ghost" data-action="supervision-revoke" ${supervision.controls.revokeEnabled ? '' : 'disabled'}>Revogar autorização</button></div>
+      </section>
       <div class="split-grid">
         <section class="panel"><div class="panel-head"><h2>Agendamentos</h2></div><div class="table-wrap"><table><thead><tr><th>Atividade</th><th>Próxima</th><th>Última</th><th>Resultado</th></tr></thead><tbody>
           ${status.schedules.map((schedule) => `<tr><td>${escapeHtml(label(schedule.activity))}</td><td>${status.paused ? 'Aguarda retomada' : formatDate(schedule.nextRunAt)}</td><td>${formatDate(schedule.lastRunAt)}</td><td>${badge(schedule.lastStatus || 'pending', label(schedule.lastStatus || 'pending'))}</td></tr>`).join('')}
@@ -436,7 +461,7 @@ const views = {
         <section class="panel"><div class="panel-head"><h2>Limites</h2></div><dl class="detail-list"><dt>Matérias/dia</dt><dd>${status.limits.maxArticlesPerDay}</dd><dt>Tokens/dia</dt><dd>${formatNumber(status.limits.maxDailyTokens)}</dd><dt>Gasto mensal</dt><dd>US$ ${status.limits.maxMonthlySpendUsd}</dd><dt>Chamadas simultâneas</dt><dd>${status.limits.maxConcurrentAiRequests}</dd><dt>Retomada real</dt><dd>Bloqueada nesta versão</dd></dl><div class="notice">${escapeHtml(data.controls.reason)}</div></section>
       </div>
       <section class="panel"><div class="panel-head"><h2>Jobs recentes</h2><span class="muted">Títulos, tentativas e recuperação em sandbox</span></div>${data.jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Pauta</th><th>Etapa</th><th>Status</th><th>Tentativas</th><th>Próxima tentativa</th><th>Motivo</th><th>Ações</th></tr></thead><tbody>
-        ${data.jobs.slice(0, 50).map((job) => `<tr class="clickable-row" data-action="automation-job" data-id="${escapeHtml(job.id)}"><td><strong>${escapeHtml(job.topicTitle || compactIdentifier(job.topicId))}</strong><br><span class="muted">${escapeHtml(compactIdentifier(job.id))}</span></td><td>${escapeHtml(job.stageLabel || label(job.stage))}</td><td>${badge(job.status, job.statusLabel || label(job.status))}</td><td>${escapeHtml(job.attempts ?? 0)} / ${escapeHtml(job.maxAttempts ?? '—')} <span class="muted">(${escapeHtml(job.attemptsRemaining ?? '—')} restantes)</span></td><td>${formatDate(job.nextAttemptAt)}</td><td>${escapeHtml(job.failureReason || '—')}</td><td>${job.retryable ? `<button class="secondary compact" data-action="automation-retry" data-id="${escapeHtml(job.id)}">Reprocessar em sandbox</button>` : '—'}</td></tr>`).join('')}
+        ${data.jobs.slice(0, 50).map((job) => `<tr class="clickable-row" data-action="automation-job" data-id="${escapeHtml(job.id)}"><td><strong>${escapeHtml(job.topicTitle || compactIdentifier(job.topicId))}</strong><br><span class="muted">${escapeHtml(compactIdentifier(job.id))}</span></td><td>${escapeHtml(job.stageLabel || label(job.stage))}</td><td>${badge(job.status, job.statusLabel || label(job.status))}</td><td>${escapeHtml(job.attempts ?? 0)} / ${escapeHtml(job.maxAttempts ?? '—')} <span class="muted">(${escapeHtml(job.attemptsRemaining ?? '—')} restantes)</span></td><td>${formatDate(job.nextAttemptAt)}</td><td>${escapeHtml(job.failureReason || '—')}</td><td>${job.retryable ? `<button class="secondary compact" data-action="automation-retry" data-id="${escapeHtml(job.id)}">Reprocessar em sandbox</button>` : `<span class="muted">${escapeHtml(job.retryBlockedReason || 'Reprocessamento indisponível')}</span>`}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Nenhum job registrado.</p>'}</section>
       <section class="panel"><div class="panel-head"><h2>Eventos recentes</h2></div><div class="event-list">${data.events.slice(0, 30).map((event) => `<div class="event-item"><span class="event-meta">${formatDate(event.at)} · ${escapeHtml(event.type)} · ${escapeHtml(event.severity)}</span><p>${escapeHtml(event.message)}</p></div>`).join('') || '<p class="muted">Sem eventos.</p>'}</div></section>`;
   },
@@ -485,7 +510,7 @@ const views = {
         <section class="panel"><div class="panel-head"><h2>Recursos</h2></div><dl class="detail-list"><dt>Host local</dt><dd>${escapeHtml(health.host)}</dd><dt>Disco livre</dt><dd>${formatBytes(health.disk.freeBytes)} (${health.disk.freePercent}%)</dd><dt>Memória disponível</dt><dd>${health.memory.totalBytes > 0 ? formatBytes(health.memory.availableBytes) : 'Informação indisponível'}</dd><dt>Swap / paginação</dt><dd>${health.memory.swapState === 'not-applicable' ? 'Não aplicável neste SO' : health.memory.swapState === 'unavailable' ? 'Coleta indisponível' : health.memory.swapTotalBytes ? formatBytes(health.memory.swapTotalBytes) : 'Ausente'}</dd><dt>Serviço</dt><dd>${health.service.active == null ? 'Não aplicável ou indisponível neste SO' : health.service.active ? 'Ativo' : 'Inativo'}</dd><dt>Certificado</dt><dd>${health.certificate.configured ? `${health.certificate.daysRemaining} dias` : 'Não configurado no ambiente local'}</dd></dl></section>
         <section class="panel"><div class="panel-head"><h2>Alertas</h2></div>${health.evaluation.findings.length ? health.evaluation.findings.map((item) => `<div class="notice ${item.severity === 'critical' ? 'danger' : ''}"><strong>${escapeHtml(item.code)}</strong><br>${escapeHtml(item.message)}</div>`).join('') : '<p class="muted">Nenhum alerta.</p>'}</section>
       </div>
-      <section class="panel"><div class="panel-head"><h2>Backup local</h2></div><dl class="detail-list"><dt>Último arquivo</dt><dd>${escapeHtml(health.backup.latestArchive || 'Nenhum')}</dd><dt>Criado em</dt><dd>${formatDate(health.backup.latestCreatedAt)}</dd><dt>Idade</dt><dd>${health.backup.ageHours == null ? 'Indisponível' : `${health.backup.ageHours} h`}</dd><dt>Cópia externa</dt><dd>${health.backup.offsiteConfirmed ? 'Confirmada' : 'Não confirmada'}</dd></dl><div class="notice info">Esta central é consultiva para backups e não executa restauração sobre o banco ativo.</div></section>`;
+      <section class="panel"><div class="panel-head"><h2>Backup local</h2></div><dl class="detail-list"><dt>Último arquivo</dt><dd>${escapeHtml(health.backup.latestArchive || 'Nenhum')}</dd><dt>Criado em</dt><dd>${formatDate(health.backup.latestCreatedAt)}</dd><dt>Idade</dt><dd>${health.backup.ageHours == null ? 'Indisponível' : `${health.backup.ageHours} h`}</dd><dt>Cópia externa</dt><dd>${health.backup.offsiteConfirmed ? 'Confirmada' : 'Não confirmada'}</dd><dt>Simulação de retenção</dt><dd>${data.retentionSimulation?.removalCandidates?.length || 0} candidato(s); nenhuma exclusão automática</dd></dl>${(data.backups || []).length ? `<div class="table-wrap"><table><thead><tr><th>Arquivo</th><th>Versão</th><th>Commit</th><th>Criado</th><th>Tamanho</th><th>Estado</th></tr></thead><tbody>${data.backups.map((backup) => `<tr><td>${escapeHtml(compactIdentifier(backup.archive))}</td><td>${escapeHtml(backup.version || '—')}</td><td>${escapeHtml(compactIdentifier(backup.gitCommit) || '—')}</td><td>${formatDate(backup.createdAt)}</td><td>${formatBytes(backup.bytes)}</td><td>${backup.error ? badge('danger', 'Inválido') : badge('ok', 'Verificável')}</td></tr>`).join('')}</tbody></table></div>` : ''}<div class="notice info">Esta central é consultiva para backups e não executa criação, exclusão ou restauração sobre o banco ativo nesta fase.</div></section>`;
   },
 
   async settings() {
@@ -495,6 +520,7 @@ const views = {
       <section class="panel"><div class="panel-head"><h2>Configurações autorizadas</h2></div><div class="form-grid">
         ${data.editable.map((item) => `<form class="panel" data-form="setting" data-key="${escapeHtml(item.key)}"><h3>${escapeHtml(item.label)}</h3><p class="muted">${escapeHtml(item.key)}${item.type === 'number' ? ` · ${escapeHtml(item.unit || '')} · intervalo ${item.min}–${item.max}` : ' · mudança autenticada e auditada'}</p>${item.type === 'select' ? `<select name="value">${item.options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === item.value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select>` : `<input type="number" name="value" min="${item.min}" max="${item.max}" value="${item.value}" required>`}<button class="primary compact" type="submit">Salvar com auditoria</button></form>`).join('')}
       </div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Credencial administrativa</h2><p class="muted">A troca ou revogação encerra todas as sessões atuais.</p></div></div><div class="split-grid"><form class="panel" data-form="password-change"><h3>Trocar senha</h3><label>Senha atual</label><input type="password" name="currentPassword" autocomplete="current-password" required><label>Nova senha</label><input type="password" name="newPassword" minlength="12" maxlength="200" autocomplete="new-password" required><label>Confirmar nova senha</label><input type="password" name="confirmation" minlength="12" maxlength="200" autocomplete="new-password" required><div class="form-actions"><button class="danger" type="submit">Trocar senha</button></div></form><div class="panel"><h3>Revogação global</h3><p class="muted">Encerra todas as sessões, inclusive esta, sem alterar a senha.</p><button class="secondary" data-action="revoke-all-sessions">Revogar todas as sessões</button></div></div></section>
       <div class="split-grid">
         <section class="panel"><div class="panel-head"><h2>Radar e pesquisa</h2></div><dl class="detail-list"><dt>Retenção do radar</dt><dd>${escapeHtml(data.radar.retentionDays)} dias</dd><dt>Versão de classificação</dt><dd>${escapeHtml(data.radar.classificationVersion || '—')}</dd><dt>Fontes cadastradas</dt><dd>${escapeHtml(data.radar.sourceCount ?? '—')}</dd><dt>Fontes por pauta</dt><dd>${escapeHtml(data.research.maxSourcesPerTopic)}</dd><dt>Hosts permitidos</dt><dd>${escapeHtml(data.research.allowedHostCount)}</dd><dt>Cache de pesquisa</dt><dd>${formatDate(data.research.cacheTtlMs ? new Date(Date.now() + data.research.cacheTtlMs).toISOString() : null)}</dd></dl></section>
         <section class="panel"><div class="panel-head"><h2>Segurança e publicação</h2></div><dl class="detail-list"><dt>Modo</dt><dd>${escapeHtml(label(data.publication?.mode))}</dd><dt>Simulação isolada</dt><dd>${data.publication?.autonomousSimulationOnly ? 'Obrigatória' : 'Não configurada'}</dd><dt>Publicação sandbox</dt><dd>${data.security?.sandboxPublicationEnabled ? 'Habilitada somente na cópia isolada' : 'Bloqueada'}</dd><dt>Pausa emergencial</dt><dd>${data.publication?.emergencyPause ? 'Ativa' : 'Inativa'}</dd><dt>Aprovação automática real</dt><dd>${data.security?.automaticApproval ? 'Habilitada' : 'Bloqueada'}</dd><dt>Publicação automática real</dt><dd>${data.security?.automaticPublication ? 'Habilitada' : 'Bloqueada'}</dd><dt>Painel</dt><dd>${data.security?.adminLoopbackOnly ? 'Somente loopback' : 'Revisar exposição'}</dd></dl></section>
@@ -613,6 +639,33 @@ async function action(name, element) {
     openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Simulação</p><h2>Planejamento</h2></div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><div class="notice info">Simulação sem chamadas externas e sem alterações persistentes.</div><pre class="code-block">${escapeHtml(JSON.stringify(data, null, 2))}</pre></div>`);
     return;
   }
+  if (name === 'supervision-authorize') {
+    const supervision = state.supervision;
+    const expires = new Date(Date.now() + supervision.policy.authorizationTtlMs).toISOString().slice(0, 16);
+    openDrawer(`<div class="drawer-head"><div><p class="eyebrow">Autorização temporária</p><h2>Homologação real supervisionada</h2></div><button class="icon-button" data-action="close-drawer">×</button></div><div class="drawer-body"><div class="notice danger">Isto não executa chamadas. Apenas cria uma autorização temporária após todas as confirmações abaixo.</div><form data-form="supervision-authorize"><label>Pauta específica (opcional)</label><input name="topicId" maxlength="100" placeholder="pauta-..."><label>Expira em</label><input type="datetime-local" name="expiresAt" value="${escapeHtml(expires)}" required><div class="form-grid"><label><input type="checkbox" name="researchExternal"> Autorizo pesquisa externa</label><label><input type="checkbox" name="aiWrite"> Autorizo redação real</label><label><input type="checkbox" name="aiReview"> Autorizo revisão real</label><label><input type="checkbox" name="isolatedPublication"> Autorizo publicação isolada</label><label><input type="checkbox" name="freeTierConfirmed"> Gratuidade confirmada</label><label><input type="checkbox" name="billingCompatibleZeroCost"> Faturamento compatível com custo zero</label><label><input type="checkbox" name="quotasVerified"> Cotas efetivas verificadas</label><label><input type="checkbox" name="paidFallbackDisabled"> Fallback pago desabilitado</label></div><label>Confirmação literal</label><input name="confirmation" placeholder="AUTORIZAR-HOMOLOGACAO-REAL" required><label>Chave idempotente</label><input name="idempotencyKey" minlength="8" required><div class="form-actions"><button class="danger" type="submit">Criar autorização temporária</button></div></form></div>`);
+    return;
+  }
+  if (name === 'supervision-execute') {
+    if (!confirm('Iniciar a execução supervisionada? Esta ação deve permanecer bloqueada na fase A.')) return;
+    await api('/api/supervision/execute', {method: 'POST', body: {}});
+    showToast('Execução supervisionada iniciada.');
+    return navigate('automation');
+  }
+  if (name === 'supervision-stop') {
+    const reason = prompt('Motivo para interromper novas chamadas:');
+    if (!reason?.trim()) return;
+    await api('/api/supervision/stop', {method: 'POST', body: {reason}});
+    showToast('Novas chamadas supervisionadas interrompidas.');
+    return navigate('automation');
+  }
+  if (name === 'supervision-revoke') {
+    const reason = prompt('Motivo da revogação da autorização:');
+    if (!reason?.trim()) return;
+    if (!confirm('Revogar permanentemente esta autorização?')) return;
+    await api('/api/supervision/revoke', {method: 'POST', body: {reason}});
+    showToast('Autorização supervisionada revogada.');
+    return navigate('automation');
+  }
   if (name === 'automation-job') {
     const {data} = await api('/api/automation');
     const job = data.jobs.find((item) => item.id === id);
@@ -639,6 +692,16 @@ async function action(name, element) {
     await api(`/api/ai/providers/${id}/confirm`, {method: 'POST', body: {reason}});
     showToast('Disponibilidade confirmada sem chamada externa.');
     return navigate('ai');
+  }
+  if (name === 'revoke-all-sessions') {
+    if (!confirm('Revogar todas as sessões administrativas, inclusive esta?')) return;
+    await api('/api/auth/sessions/revoke-all', {method: 'POST', body: {}});
+    state.csrf = null;
+    state.user = null;
+    appShell.hidden = true;
+    loginScreen.hidden = false;
+    showToast('Todas as sessões administrativas foram revogadas.');
+    return;
   }
   if (name === 'automation-pause') {
     const reason = prompt('Motivo da pausa (mínimo 5 caracteres):');
@@ -699,6 +762,49 @@ async function submitForm(form) {
     await api('/api/settings', {method: 'PUT', body: {key: form.dataset.key, value: input.type === 'number' ? Number(values.value) : values.value}});
     showToast('Configuração atualizada e auditada.');
     return navigate('settings');
+  }
+  if (type === 'password-change') {
+    if (values.newPassword !== values.confirmation) throw new Error('A confirmação da nova senha não coincide.');
+    if (!confirm('Trocar a senha e encerrar todas as sessões administrativas?')) return;
+    await api('/api/auth/password-change', {method: 'POST', body: {currentPassword: values.currentPassword, newPassword: values.newPassword}});
+    state.csrf = null;
+    state.user = null;
+    appShell.hidden = true;
+    loginScreen.hidden = false;
+    showToast('Senha alterada; todas as sessões foram encerradas.');
+    return;
+  }
+  if (type === 'supervision-authorize') {
+    const supervision = state.supervision;
+    if (!confirm('Criar a autorização temporária? Nenhuma chamada será iniciada automaticamente.')) return;
+    await api('/api/supervision/authorize', {
+      method: 'POST',
+      body: {
+        topicId: values.topicId || null,
+        expiresAt: new Date(values.expiresAt).toISOString(),
+        provider: supervision.providers.groq.provider || 'groq',
+        model: supervision.providers.groq.model,
+        reviewProvider: supervision.providers.gemini.provider || 'gemini',
+        reviewModel: supervision.providers.gemini.model,
+        researchExternal: values.researchExternal === 'on',
+        aiWrite: values.aiWrite === 'on',
+        aiReview: values.aiReview === 'on',
+        isolatedPublication: values.isolatedPublication === 'on',
+        freeTierConfirmed: values.freeTierConfirmed === 'on',
+        billingCompatibleZeroCost: values.billingCompatibleZeroCost === 'on',
+        quotasVerified: values.quotasVerified === 'on',
+        paidFallbackDisabled: values.paidFallbackDisabled === 'on',
+        confirmation: values.confirmation,
+        idempotencyKey: values.idempotencyKey,
+        maxTopics: supervision.policy.maxTopics,
+        maxWriteCalls: supervision.policy.maxWriteCalls,
+        maxReviewCalls: supervision.policy.maxReviewCalls,
+        maxTokens: supervision.policy.maxTokens,
+      },
+    });
+    showToast('Autorização temporária criada sem iniciar chamadas.');
+    closeDrawer();
+    return navigate('automation');
   }
 }
 

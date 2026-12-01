@@ -61,10 +61,14 @@ function fakeData() {
     images: () => [],
     publications: () => ({items: [], pagination: {page: 1, pageSize: 25, total: 0, pages: 0}}),
     automation: () => ({status: {paused: true, jobs: {}, schedules: [], limits: {}}, plan: {}, jobs: [], runs: [], events: [], controls: {reason: 'blocked'}}),
+    supervisionStatus: () => ({enabled: false, policy: {maxTopics: 1, maxWriteCalls: 2, maxReviewCalls: 2, maxTokens: 20000, authorizationTtlMs: 1800000}, authorization: null, controls: {authorizeEnabled: false, stopEnabled: false, revokeEnabled: false, executionEnabled: false}, providers: {groq: {provider: 'groq', model: 'fixture', credentialConfigured: false, validity: 'unverified', quota: 'unknown'}, gemini: {provider: 'gemini', model: 'fixture-review', credentialConfigured: false, validity: 'unverified', quota: 'unknown'}}, externalCalls: false}),
+    authorizeSupervision: () => ({id: 'supervision-fixture', status: 'active'}),
+    stopSupervision: () => ({id: 'supervision-fixture', status: 'stopped'}),
+    revokeSupervision: () => ({id: 'supervision-fixture', status: 'revoked'}),
     retryAutomationJob: (id) => ({jobId: id, status: 'queued', sandboxOnly: true}),
     confirmProviderAvailability: (provider) => ({provider, status: 'healthy', externalCallMade: false}),
     aiUsage: () => ({available: false, reason: 'fixture'}),
-    system: () => ({available: false, environment: 'fixture', currentVersion: '1.8.0', reason: 'fixture'}),
+    system: () => ({available: false, environment: 'fixture', currentVersion: '1.9.0-rc.1', reason: 'fixture'}),
     settings: () => ({source: 'fixture', editable: [], radar: {}, research: {}, publication: {}, security: {}}),
     updateSetting: (_key, value) => ({key: 'fixture', value}),
     automationAction: () => ({dryRun: true}),
@@ -136,6 +140,29 @@ test('admin: rate limiting bloqueia tentativas repetidas e sessão expira', asyn
   assert.equal(store.session(login.token), null);
 });
 
+test('admin: troca de senha invalida sessões e revogação global é auditada', async t => {
+  const {store} = fixture(t);
+  await store.createUser('operador', 'senha-administrativa-123');
+  const first = await store.authenticate('operador', 'senha-administrativa-123', 'ip-change', 'agent');
+  const second = await store.authenticate('operador', 'senha-administrativa-123', 'ip-change', 'agent');
+  await assert.rejects(() => store.changePassword(first.user.id, 'senha-atual-errada', 'nova-senha-administrativa-456'), {code: 'AUTH_INVALID'});
+  const changed = await store.changePassword(first.user.id, 'senha-administrativa-123', 'nova-senha-administrativa-456');
+  assert.equal(changed.changed, true);
+  assert.equal(changed.sessionsRevoked, 2);
+  assert.equal(store.session(first.token), null);
+  assert.equal(store.session(second.token), null);
+  await assert.rejects(() => store.authenticate('operador', 'senha-administrativa-123', 'ip-new', 'agent'), {code: 'AUTH_INVALID'});
+  const login = await store.authenticate('operador', 'nova-senha-administrativa-456', 'ip-new', 'agent');
+  assert(store.session(login.token));
+  const revoked = store.revokeAllSessions(login.user.id, 'ip-new');
+  assert.equal(revoked.revoked, 1);
+  assert.equal(store.session(login.token), null);
+  const audit = store.auditList({limit: 200});
+  assert(audit.some((item) => item.action === 'password-changed'));
+  assert(audit.some((item) => item.action === 'sessions-revoked-all'));
+  assert.equal(JSON.stringify(audit).includes('nova-senha-administrativa-456'), false);
+});
+
 test('admin: servidor exige autenticação, CSRF, host/origem e não expõe cookie no JSON', async t => {
   const {store} = fixture(t);
   await store.createUser('operador', 'senha-administrativa-123');
@@ -204,6 +231,9 @@ test('admin: servidor exige autenticação, CSRF, host/origem e não expõe cook
     ['/api/automation/actions', 'POST', {action: 'simulate'}],
     ['/api/automation/jobs/job-00000000-0000-0000-0000-000000000000/retry', 'POST', {reason: 'Teste administrativo.'}],
     ['/api/ai/providers/groq/confirm', 'POST', {reason: 'Disponibilidade confirmada no painel do provedor.'}],
+    ['/api/supervision/authorize', 'POST', {confirmation: 'AUTORIZAR-HOMOLOGACAO-REAL'}],
+    ['/api/supervision/stop', 'POST', {reason: 'Interrupção de teste.'}],
+    ['/api/supervision/revoke', 'POST', {reason: 'Revogação de teste.'}],
   ];
   for (const [path, method, body] of mutations) {
     const response = await fetch(`${base}${path}`, {
@@ -215,6 +245,14 @@ test('admin: servidor exige autenticação, CSRF, host/origem e não expõe cook
   }
   const badOrigin = await fetch(`${base}/api/dashboard`, {headers: {Cookie: cookie, Origin: 'https://evil.example'}});
   assert.equal(badOrigin.status, 403);
+  const passwordChange = await fetch(`${base}/api/auth/password-change`, {
+    method: 'POST',
+    headers: {Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': sessionPayload.csrfToken},
+    body: JSON.stringify({currentPassword: 'senha-administrativa-123', newPassword: 'senha-administrativa-nova-456'}),
+  });
+  assert.equal(passwordChange.status, 200);
+  const invalidated = await fetch(`${base}/api/auth/session`, {headers: {Cookie: cookie}});
+  assert.equal((await invalidated.json()).authenticated, false);
 });
 
 test('admin: interface nativa não usa localStorage e permanece fora do build público', () => {
@@ -292,7 +330,7 @@ test('admin: integração HTTP somente leitura com o banco operacional local', {
   });
   const loginPayload = await login.json();
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  for (const endpoint of ['/api/dashboard', '/api/radar?page=1&pageSize=2', '/api/articles?page=1&pageSize=2', '/api/images', '/api/publications?page=1&pageSize=2', '/api/automation', '/api/ai', '/api/system', '/api/settings', '/api/audit']) {
+  for (const endpoint of ['/api/dashboard', '/api/radar?page=1&pageSize=2', '/api/articles?page=1&pageSize=2', '/api/images', '/api/publications?page=1&pageSize=2', '/api/automation', '/api/supervision', '/api/ai', '/api/system', '/api/settings', '/api/audit']) {
     const response = await fetch(`${base}${endpoint}`, {headers: {Cookie: cookie}});
     assert.equal(response.status, 200, endpoint);
     const payload = await response.json();
@@ -313,6 +351,18 @@ test('admin: integração HTTP somente leitura com o banco operacional local', {
   assert.equal(kilonova.qualityScore, 82);
   const system = await (await fetch(`${base}/api/system`, {headers: {Cookie: cookie}})).json();
   assert(system.data.health.memory.totalBytes > 0);
+  const supervision = await (await fetch(`${base}/api/supervision`, {headers: {Cookie: cookie}})).json();
+  assert.equal(supervision.data.enabled, false);
+  assert.equal(supervision.data.controls.executionEnabled, false);
+  assert.equal(supervision.data.controls.startEnabled, false);
+  assert.equal(supervision.data.controls.publicPublicationEnabled, false);
+  assert.equal(supervision.data.authorization, null);
+  const executeBlocked = await fetch(`${base}/api/supervision/execute`, {
+    method: 'POST',
+    headers: {Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': loginPayload.csrfToken},
+    body: '{}',
+  });
+  assert.equal(executeBlocked.status, 409);
   if (kilonova.topicId && ['validated', 'approved'].includes(kilonova.state)) {
     const preview = await fetch(`${base}/api/articles/${kilonova.topicId}/preview`, {
       method: 'POST',

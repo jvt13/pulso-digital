@@ -9,7 +9,7 @@ import {
   readOperationalAssets,
   readOperationalEvents,
 } from '../storage/operational.mjs';
-import {scanOperationalBackups} from '../ops/backup.mjs';
+import {operationalBackupRetentionPlan, scanOperationalBackups} from '../ops/backup.mjs';
 import {collectHealth} from '../ops/health.mjs';
 import {RadarRepository} from '../radar/repository.mjs';
 import {RadarEngine} from '../radar/engine.mjs';
@@ -99,6 +99,16 @@ const ACTION_LABELS = {
   'automation-simulate': 'Automação simulada',
   'automation-retry': 'Job reenfileirado em sandbox',
   'setting-update': 'Configuração atualizada',
+  'password-changed': 'Senha administrativa alterada',
+  'sessions-revoked-all': 'Sessões administrativas revogadas',
+  'provider-confirm-available': 'Disponibilidade de provedor confirmada',
+  'supervision-authorize': 'Autorização supervisionada criada',
+  'supervision-stop': 'Execução supervisionada interrompida',
+  'supervision-revoke': 'Autorização supervisionada revogada',
+  'automation-init': 'Automação inicializada',
+  'automation-state': 'Estado da automação atualizado',
+  'publication-policy-evaluation': 'Política editorial avaliada',
+  health: 'Monitoramento executado',
 };
 
 function statusLabel(value) {
@@ -584,7 +594,10 @@ export class AdminDataService {
         failureClass: job.failureClass || null,
         failureReason: job.error?.message || null,
         requiresHuman: Boolean(job.requiresHuman),
-        retryable: ['failed', 'blocked', 'deferred'].includes(job.status),
+        retryable: ['failed', 'blocked', 'deferred'].includes(job.status) && !job.requiresHuman,
+        retryBlockedReason: job.requiresHuman ? 'Intervenção humana ou confirmação explícita necessária.'
+          : job.attemptsRemaining === 0 ? 'Limite de tentativas esgotado.'
+            : null,
         error: job.error || null,
         steps: state?.steps?.filter((step) => step.jobId === job.id).slice(-20) || [],
         retryHistory: (job.retryHistory || []).slice(-3),
@@ -630,6 +643,8 @@ export class AdminDataService {
     check(job, 'NOT_FOUND', 'Job de automação não encontrado.');
     check(job.status !== 'running', 'STATE', 'Job em execução não pode ser reenfileirado.');
     check(['failed', 'blocked', 'deferred'].includes(job.status), 'STATE', 'Somente jobs bloqueados, adiados ou com falha podem ser reenfileirados.');
+    check(!job.requiresHuman, 'STATE', 'Job exige intervenção humana; o reprocessamento manual não pode contornar este bloqueio.');
+    check((job.maxAttempts || 1) - (job.attempts || 0) > 0, 'STATE', 'Limite de tentativas esgotado; abra um novo ciclo autorizado.');
     job.retryHistory = [...(job.retryHistory || []), {
       at: this.now(),
       priorStatus: job.status,
@@ -666,6 +681,26 @@ export class AdminDataService {
     };
     orchestrator.repository.save(state);
     return {provider, status: 'healthy', confirmedAt: state.providers[provider].lastConfirmedAt, externalCallMade: false};
+  }
+
+  supervisionStatus() {
+    return new AutomationOrchestrator(this.root, {now: this.now}).supervisionStatus();
+  }
+
+  authorizeSupervision(request, {userId}) {
+    return new AutomationOrchestrator(this.root, {now: this.now}).authorizeSupervision(request, {actor: userId});
+  }
+
+  stopSupervision({reason, userId}) {
+    return new AutomationOrchestrator(this.root, {now: this.now}).stopSupervision(reason, {actor: userId});
+  }
+
+  revokeSupervision({reason, userId}) {
+    return new AutomationOrchestrator(this.root, {now: this.now}).revokeSupervision(reason, {actor: userId});
+  }
+
+  executeSupervision() {
+    return new AutomationOrchestrator(this.root, {now: this.now}).executeSupervision();
   }
 
   async automationAction(action, {reason, userId}) {
@@ -761,7 +796,19 @@ export class AdminDataService {
   system() {
     try {
       const health = collectHealth(this.root, {key: this.storageKey});
-      return {available: true, environment: 'local', currentVersion: readJson(path.join(this.root, 'package.json')).version, health};
+      const operational = operationalPaths(this.root, loadOperationalConfig(this.root));
+      const dataRoot = path.dirname(path.dirname(operational.data));
+      const backups = scanOperationalBackups(path.join(dataRoot, 'backups'));
+      const policy = readJson(path.join(this.root, 'ops/backup-policy.json')).operational;
+      return {
+        available: true,
+        environment: 'local',
+        currentVersion: readJson(path.join(this.root, 'package.json')).version,
+        health,
+        backups,
+        retentionSimulation: operationalBackupRetentionPlan(backups, policy),
+        backupControls: {createEnabled: false, restoreEnabled: false, deleteEnabled: false, reason: 'Operações de escrita de backup permanecem fora do painel nesta fase.'},
+      };
     } catch (error) {
       return {available: false, environment: 'local', currentVersion: readJson(path.join(this.root, 'package.json')).version, reason: error.message};
     }

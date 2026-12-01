@@ -13,6 +13,7 @@ import {
 } from '../storage/operational.mjs';
 import {appendEvent, defaultAutomationState, trimAutomationState, validateAutomationState} from './state.mjs';
 import {retryPolicy} from './resilience.mjs';
+import {supervisionPolicy} from './supervised.mjs';
 
 export class AutomationRepository {
   constructor(root, {now = () => new Date().toISOString()} = {}) {
@@ -37,6 +38,7 @@ export class AutomationRepository {
     check(c.ai && typeof c.ai.enabled === 'boolean' && c.ai.provider === 'groq' && c.ai.reviewProvider === 'gemini' && typeof c.ai.freeTierConfirmed === 'boolean', 'AUTOMATION_CONFIG', 'Configuração de IA inválida.');
     retryPolicy(c);
     check(c.providerPolicy?.automaticPaidFallback === false, 'AUTOMATION_CONFIG', 'Fallback pago automático deve permanecer desativado.');
+    supervisionPolicy(c);
   }
 
   _backend() {

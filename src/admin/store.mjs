@@ -114,6 +114,10 @@ export class AdminStore {
     return this.db.prepare('SELECT * FROM admin_users WHERE username = ?').get(usernameKey(username)) || null;
   }
 
+  userById(id) {
+    return this.db.prepare('SELECT * FROM admin_users WHERE id = ?').get(String(id || '')) || null;
+  }
+
   recentFailedAttempts(username, ipHash) {
     const since = nowIso(this.now() - this.loginWindowMs);
     return Number(this.db.prepare(`SELECT count(*) AS total FROM admin_login_attempts
@@ -176,6 +180,28 @@ export class AdminStore {
     this.db.prepare('UPDATE admin_sessions SET revoked_at = ? WHERE id = ?').run(nowIso(this.now()), session.id);
     this.audit({userId: session.user_id, action: 'logout', targetType: 'session', targetId: session.id, ipHash});
     return true;
+  }
+
+  revokeAllSessions(userId, ipHash = 'admin') {
+    const at = nowIso(this.now());
+    const result = this.db.prepare('UPDATE admin_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(at, userId);
+    this.audit({userId, action: 'sessions-revoked-all', targetType: 'admin-user', targetId: userId, details: {revoked: Number(result.changes)}, ipHash});
+    return {revoked: Number(result.changes)};
+  }
+
+  async changePassword(userId, currentPassword, newPassword, ipHash = 'admin') {
+    const user = this.userById(userId);
+    check(user && user.disabled === 0, 'AUTH_INVALID', 'Usuário administrativo indisponível.');
+    check(await verifyPassword(currentPassword, user.password_hash, this.passwordParameters), 'AUTH_INVALID', 'Senha atual inválida.');
+    check(currentPassword !== newPassword, 'AUTH_INPUT', 'A nova senha deve ser diferente da atual.');
+    const hash = await hashPassword(newPassword, this.passwordParameters);
+    const apply = this.db.transaction(() => {
+      this.db.prepare('UPDATE admin_users SET password_hash = ?, password_changed_at = ? WHERE id = ?').run(hash, nowIso(this.now()), userId);
+      const revoked = this.revokeAllSessions(userId, ipHash).revoked;
+      this.audit({userId, action: 'password-changed', targetType: 'admin-user', targetId: userId, details: {sessionsRevoked: revoked}, ipHash});
+      return {changed: true, sessionsRevoked: revoked};
+    });
+    return apply();
   }
 
   audit({userId = null, action, targetType = null, targetId = null, details = {}, ipHash = 'unknown'}) {

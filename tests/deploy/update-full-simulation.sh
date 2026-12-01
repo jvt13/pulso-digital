@@ -203,7 +203,7 @@ find "${FAIL_TARGET}/deploy/scripts" "${FAIL_TARGET}/tests/deploy" \
 chmod 0755 "${FAIL_TARGET}/deploy/letsencrypt/renewal-hooks/deploy/pulsobit-nginx.sh"
 node_fail="${FAIL_TARGET}/package.json"
 lock_fail="${FAIL_TARGET}/package-lock.json"
-sed -i 's/"version": "1.8.0"/"version": "1.8.1"/' "${node_fail}" "${lock_fail}"
+sed -i 's/"version": "1.9.0-rc.1"/"version": "1.9.0-rc.2"/' "${node_fail}" "${lock_fail}"
 git -C "${FAIL_TARGET}" add -A
 git -C "${FAIL_TARGET}" -c user.name=PulsoTest -c user.email=pulso@example.invalid \
   commit --quiet -m "sandbox forced failure target"

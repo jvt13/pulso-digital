@@ -48,6 +48,7 @@ export function validateAutomationState(state, config) {
   check(state && state.schemaVersion === AUTOMATION_SCHEMA_VERSION, 'AUTOMATION_STATE', 'Schema do estado da automação inválido.');
   check(state.control && typeof state.control.paused === 'boolean', 'AUTOMATION_STATE', 'Controle de pausa ausente.');
   check(!state.providers || (typeof state.providers === 'object' && !Array.isArray(state.providers)), 'AUTOMATION_STATE', 'Estado de provedores inválido.');
+  check(!state.control.supervisedAuthorization || (typeof state.control.supervisedAuthorization === 'object' && typeof state.control.supervisedAuthorization.id === 'string'), 'AUTOMATION_STATE', 'Autorização supervisionada inválida.');
   for (const key of ['schedules', 'runs', 'jobs', 'steps', 'events']) check(Array.isArray(state[key]), 'AUTOMATION_STATE', `Lista ${key} inválida.`);
   check(new Set(state.schedules.map((schedule) => schedule.id)).size === state.schedules.length, 'AUTOMATION_STATE', 'Agendas duplicadas.');
   for (const schedule of state.schedules) {

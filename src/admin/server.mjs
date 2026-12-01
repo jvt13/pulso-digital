@@ -159,6 +159,17 @@ export function createAdminServer({
       return sendJson(res, 200, {ok: true});
     }
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) requireCsrf(req, session);
+    if (url.pathname === '/api/auth/password-change' && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = await store.changePassword(session.user_id, body.currentPassword, body.newPassword, requestIp(req));
+      res.setHeader('Set-Cookie', clearSessionCookie(config.cookieName, cookieOptions(config, req)));
+      return sendJson(res, 200, {ok: true, data: result});
+    }
+    if (url.pathname === '/api/auth/sessions/revoke-all' && req.method === 'POST') {
+      const result = store.revokeAllSessions(session.user_id, requestIp(req));
+      res.setHeader('Set-Cookie', clearSessionCookie(config.cookieName, cookieOptions(config, req)));
+      return sendJson(res, 200, {ok: true, data: result});
+    }
 
     if (url.pathname.startsWith('/api/preview/current/') && req.method === 'GET') {
       const relative = decodeURIComponent(url.pathname.slice('/api/preview/current/'.length));
@@ -227,6 +238,28 @@ export function createAdminServer({
       return sendJson(res, 200, {ok: true, data: dataService.publications(Object.fromEntries(url.searchParams))});
     }
     if (url.pathname === '/api/automation' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.automation()});
+    if (url.pathname === '/api/supervision' && req.method === 'GET') return sendJson(res, 200, {ok: true, data: dataService.supervisionStatus()});
+    if (url.pathname === '/api/supervision/authorize' && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = dataService.authorizeSupervision(body, {userId: session.user_id});
+      store.audit({userId: session.user_id, action: 'supervision-authorize', targetType: 'supervision', targetId: result.id, details: {expiresAt: result.expiresAt, limits: result.limits}, ipHash: requestIp(req)});
+      return sendJson(res, 200, {ok: true, data: result});
+    }
+    if (url.pathname === '/api/supervision/stop' && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = dataService.stopSupervision({reason: body.reason, userId: session.user_id});
+      store.audit({userId: session.user_id, action: 'supervision-stop', targetType: 'supervision', targetId: result.id, details: {reason: body.reason}, ipHash: requestIp(req)});
+      return sendJson(res, 200, {ok: true, data: result});
+    }
+    if (url.pathname === '/api/supervision/revoke' && req.method === 'POST') {
+      const body = await readBody(req, config.bodyLimitBytes);
+      const result = dataService.revokeSupervision({reason: body.reason, userId: session.user_id});
+      store.audit({userId: session.user_id, action: 'supervision-revoke', targetType: 'supervision', targetId: result.id, details: {reason: body.reason}, ipHash: requestIp(req)});
+      return sendJson(res, 200, {ok: true, data: result});
+    }
+    if (url.pathname === '/api/supervision/execute' && req.method === 'POST') {
+      return sendJson(res, 200, {ok: true, data: dataService.executeSupervision()});
+    }
     const retryJob = /^\/api\/automation\/jobs\/(job-[a-f0-9-]{36})\/retry$/.exec(url.pathname);
     if (retryJob && req.method === 'POST') {
       const body = await readBody(req, config.bodyLimitBytes);
@@ -283,7 +316,7 @@ export function createAdminServer({
             : ['BODY_LIMIT', 'INVALID_JSON', 'AUTH_INPUT', 'INPUT', 'SETTING', 'REASON', 'ACTION'].includes(error.code) ? 400
               : error.code === 'ADMIN_NOT_INITIALIZED' ? 503
                 : error.code === 'NOT_FOUND' ? 404
-                  : ['LOCK_REQUIRED', 'LOCK_BUSY', 'ADMIN_CONFIG_BUSY', 'CONCURRENT_CHANGE', 'RECOVERY_REQUIRED'].includes(error.code) ? 409 : 500;
+                  : ['LOCK_REQUIRED', 'LOCK_BUSY', 'ADMIN_CONFIG_BUSY', 'CONCURRENT_CHANGE', 'RECOVERY_REQUIRED', 'SUPERVISION_DISABLED', 'SUPERVISION_AUTH_REQUIRED', 'SUPERVISION_MODEL', 'SUPERVISION_FREE_TIER', 'SUPERVISION_BILLING', 'SUPERVISION_QUOTA', 'SUPERVISION_FALLBACK', 'SUPERVISION_CONFIRMATION', 'SUPERVISION_ACTIVE', 'SUPERVISION_LIMIT', 'SUPERVISION_TOPIC', 'SUPERVISION_EXECUTION_BLOCKED'].includes(error.code) ? 409 : 500;
       if (status === 500) logger({level: 'error', method: req.method, path: req.url, code: error.code || 'ERROR', message: error.message});
       sendError(res, status, error.code || 'ERROR', status === 500 ? 'Falha interna ao processar a operação.' : error.message);
     } finally {
