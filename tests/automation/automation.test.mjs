@@ -35,6 +35,18 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2));
 }
 
+function copyUniqueWebp(source, destination, marker) {
+  const original = fs.readFileSync(source);
+  const payload = Buffer.from(`fixture:${marker}`);
+  const padding = Buffer.alloc((4 - payload.length % 4) % 4);
+  const chunk = Buffer.alloc(8);
+  chunk.write('JUNK', 0, 4, 'ascii');
+  chunk.writeUInt32LE(payload.length + padding.length, 4);
+  const output = Buffer.concat([original, chunk, payload, padding]);
+  output.writeUInt32LE(output.length - 8, 4);
+  fs.writeFileSync(destination, output);
+}
+
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pd0065-automation-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
@@ -150,6 +162,26 @@ function fixture(t) {
     },
     usage: [],
     researchCache: {},
+  });
+  const imageDirectory = path.join(dir, 'newsroom/data/images', topic.id);
+  fs.mkdirSync(imageDirectory, {recursive: true});
+  copyUniqueWebp(path.join(root, 'public/assets/agentes-ia-microsoft-ibm-empresas.webp'), path.join(imageDirectory, 'main.webp'), topic.id);
+  fs.copyFileSync(path.join(root, 'public/assets/agentes-ia-microsoft-ibm-empresas-640.webp'), path.join(imageDirectory, 'small.webp'));
+  fs.copyFileSync(path.join(root, 'public/assets/agentes-ia-microsoft-ibm-empresas-share.jpg'), path.join(imageDirectory, 'share.jpg'));
+  writeJson(path.join(imageDirectory, 'manifest.json'), {
+    schemaVersion: '1.0',
+    kind: 'illustration',
+    rightsType: 'self-created',
+    thirdPartyElements: [],
+    credit: 'Pulso Digital',
+    sourceUrl: 'https://jvt13.github.io/pulso-digital/editorial.html',
+    license: 'Ilustração editorial própria do Pulso Digital; fixture sintética sem terceiros.',
+    licenseUrl: 'https://jvt13.github.io/pulso-digital/editorial.html',
+    authorizationBasis: 'Ilustração editorial própria produzida localmente para a fixture automatizada.',
+    checkedAt: at.slice(0, 10),
+    alt: 'Ilustração editorial sintética para homologação',
+    caption: 'Ilustração editorial sintética do Pulso Digital.',
+    previewAllowed: true,
   });
   const storageConfig = JSON.parse(fs.readFileSync(path.join(dir, 'storage/config.json'), 'utf8'));
   const packageJson = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
